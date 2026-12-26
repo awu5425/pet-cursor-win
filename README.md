@@ -6,6 +6,10 @@
 
 > **说明**：本公开版（`v0.1.1`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
 
+## 实机动作预览
+
+![Pet Cursor 雪纳瑞 8 动作演示](docs/assets/pet_cursor_2x4.gif)
+
 ## 下载与安装（Windows）
 
 前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.1.1`：
@@ -93,6 +97,7 @@ src/
     cursor.rs        # 灰色小圆点光标 (straight alpha) 与 SPI_SETCURSORS 还原
     hook.rs          # 非阻塞 WH_MOUSE_LL 鼠标钩子（含 Left Up）+ WH_KEYBOARD_LL 音量键钩子
 docs/ARCHITECTURE.md # 架构说明、渲染管线与玩法设计要点
+docs/assets/         # README 演示动图（pet_cursor_2x4.gif，不编入可执行文件）
 ```
 
 ## 已知边界

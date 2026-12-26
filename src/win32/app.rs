@@ -1,0 +1,1468 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ptr::{null, null_mut};
+use std::time::Instant;
+
+use tiny_skia::{Color, Pixmap};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+    HBITMAP, HDC, HGDIOBJ,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, MOD_ALT,
+    MOD_CONTROL, VK_LBUTTON,
+};
+use windows_sys::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow,
+    HWND_TOPMOST, ICONINFO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTBUTTON,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+use crate::audio::AudioEngine;
+use crate::controller::{MouseButton, MouseEvent, PetController};
+use crate::pet::PetId;
+use crate::pose::{sample_clip_for, ClipId, DEG};
+use crate::renderer::RigRenderer;
+use crate::win32::cursor::{restore_system_cursors, CursorManager};
+use crate::win32::hook::MouseHook;
+use crate::yarn::{ToyKind, YarnBall};
+
+const OVERLAY_SIZE: i32 = 320;
+const ORIGIN_X: f32 = 160.0;
+const ORIGIN_Y: f32 = 224.0;
+const YARN_SIZE: i32 = 260;
+const YARN_ORIGIN: f32 = 130.0;
+const SE: f32 = 0.374_606_6; // sin(22°)
+const CE: f32 = 0.927_183_87; // cos(22°)
+
+const TIMER_ID: usize = 1;
+const TIMER_MS: u32 = 16;
+const TRAY_UID: u32 = 1;
+const WM_TRAY: u32 = WM_APP + 10;
+
+const HOTKEY_RESTORE: i32 = 1; // Ctrl+Alt+R
+const HOTKEY_TOGGLE: i32 = 2;  // Ctrl+Alt+C
+const HOTKEY_BALL_MODE: i32 = 3; // Ctrl+Alt+B
+
+const CMD_TOGGLE_ENABLED: usize = 1001;
+const CMD_MODE_DOT: usize = 1002;
+const CMD_MODE_SYSTEM: usize = 1003;
+const CMD_PET_BLACK: usize = 1004;
+const CMD_PET_ORANGE: usize = 1005;
+const CMD_SIZE_SM: usize = 1006;
+const CMD_SIZE_MD: usize = 1007;
+const CMD_SIZE_LG: usize = 1008;
+const CMD_DEBUG_BONES: usize = 1009;
+const CMD_EXIT: usize = 1010;
+const CMD_MEOW: usize = 1011;
+const CMD_SOUND_TOGGLE: usize = 1012;
+const CMD_YARN_TOGGLE: usize = 1013;
+const CMD_PET_SCHNAUZER: usize = 1014;
+const CMD_PLAY_BALL_MODE: usize = 1015;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn copy_wide_fixed<const N: usize>(dst: &mut [u16; N], text: &str) {
+    dst.fill(0);
+    for (i, u) in text.encode_utf16().take(N - 1).enumerate() {
+        dst[i] = u;
+    }
+}
+
+fn query_work_area() -> (f32, f32, f32, f32) {
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut _ as *mut _, 0) != 0 {
+            let w = (r.right - r.left).max(320) as f32;
+            let h = (r.bottom - r.top).max(240) as f32;
+            return (r.left as f32, r.top as f32, w, h);
+        }
+    }
+    (0.0, 0.0, 1920.0, 1040.0)
+}
+
+struct LayeredSurface {
+    hdc: HDC,
+    bitmap: HBITMAP,
+    old_obj: HGDIOBJ,
+    bits: *mut u8,
+    size: i32,
+}
+
+impl LayeredSurface {
+    fn new(size: i32) -> Result<Self, &'static str> {
+        unsafe {
+            let hdc = CreateCompatibleDC(null_mut());
+            if hdc.is_null() {
+                return Err("CreateCompatibleDC failed");
+            }
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: size,
+                    biHeight: -size, // top-down
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [std::mem::zeroed()],
+            };
+            let mut raw: *mut std::ffi::c_void = null_mut();
+            let bitmap =
+                CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut raw, null_mut(), 0);
+            if bitmap.is_null() || raw.is_null() {
+                DeleteDC(hdc);
+                return Err("CreateDIBSection failed");
+            }
+            let old_obj = SelectObject(hdc, bitmap);
+            Ok(Self {
+                hdc,
+                bitmap,
+                old_obj,
+                bits: raw as *mut u8,
+                size,
+            })
+        }
+    }
+
+    /// Swizzle tiny-skia premultiplied RGBA -> Win32 premultiplied BGRA and push via UpdateLayeredWindow.
+    fn present(&mut self, hwnd: HWND, pixmap: &Pixmap, x: i32, y: i32) {
+        let len = (self.size * self.size * 4) as usize;
+        let src = pixmap.data();
+        unsafe {
+            let dst = std::slice::from_raw_parts_mut(self.bits, len);
+            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                d[0] = s[2]; // B
+                d[1] = s[1]; // G
+                d[2] = s[0]; // R
+                d[3] = s[3]; // A
+            }
+            let pt_dst = POINT { x, y };
+            let sz = SIZE {
+                cx: self.size,
+                cy: self.size,
+            };
+            let pt_src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            UpdateLayeredWindow(
+                hwnd,
+                null_mut(),
+                &pt_dst,
+                &sz,
+                self.hdc,
+                &pt_src,
+                COLORREF::default(),
+                &blend,
+                ULW_ALPHA,
+            );
+        }
+    }
+}
+
+impl Drop for LayeredSurface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.hdc, self.old_obj);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.hdc);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct YarnPress {
+    x0: f32,
+    y0: f32,
+    px: f32,
+    py: f32,
+    started_at: Instant,
+    dragging: bool,
+    drag_t: f32,
+}
+
+struct AppState {
+    tray_hwnd: HWND,
+    hwnd: HWND,
+    yarn_hwnd: HWND,
+    surface: LayeredSurface,
+    yarn_surface: LayeredSurface,
+    pixmap: Pixmap,
+    yarn_pixmap: Pixmap,
+    renderer: RigRenderer,
+    controller: PetController,
+    yarn: YarnBall,
+    yarn_press: Option<YarnPress>,
+    drag_hist: VecDeque<(f32, f32, Instant)>,
+    yarn_under_paw: bool,
+    yarn_in_front: bool,
+    menu_open: bool,
+    audio: AudioEngine,
+    hook: MouseHook,
+    cursor_mgr: CursorManager,
+    tray_icon: windows_sys::Win32::UI::WindowsAndMessaging::HICON,
+    enabled: bool,
+    grey_dot_mode: bool,
+    sound_enabled: bool,
+    yarn_enabled: bool,
+    ball_play_mode: bool,
+    pet: PetId,
+    scale: f32,
+    debug_bones: bool,
+    last_tick: Instant,
+    topmost_counter: u32,
+    event_buf: Vec<MouseEvent>,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone, Copy)]
+struct MenuState {
+    tray_hwnd: HWND,
+    enabled: bool,
+    grey_dot_mode: bool,
+    sound_enabled: bool,
+    yarn_enabled: bool,
+    ball_play_mode: bool,
+    pet: PetId,
+    scale: f32,
+    debug_bones: bool,
+}
+
+fn show_tray_menu(ms: MenuState) -> usize {
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return 0;
+        }
+        let toggle_text = if ms.enabled {
+            "一键恢复原始鼠标 (Ctrl+Alt+R)"
+        } else {
+            "启用猫猫鼠标 (Ctrl+Alt+C)"
+        };
+        AppendMenuW(menu, MF_STRING, CMD_TOGGLE_ENABLED, wide(toggle_text).as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.grey_dot_mode { MF_CHECKED } else { 0 },
+            CMD_MODE_DOT,
+            wide("指针模式：灰色小圆点").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if !ms.grey_dot_mode { MF_CHECKED } else { 0 },
+            CMD_MODE_SYSTEM,
+            wide("指针模式：保留系统原指针（仅伴随）").as_ptr(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.sound_enabled { MF_CHECKED } else { 0 },
+            CMD_SOUND_TOGGLE,
+            wide("音效：开启").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.yarn_enabled { MF_CHECKED } else { 0 },
+            CMD_YARN_TOGGLE,
+            wide(if ms.pet.is_dog() { "洞洞球：显示" } else { "毛线球：显示" }).as_ptr(),
+        );
+        if ms.pet.is_dog() {
+            AppendMenuW(
+                menu,
+                MF_STRING | if ms.ball_play_mode { MF_CHECKED } else { 0 },
+                CMD_PLAY_BALL_MODE,
+                wide("玩球模式：原地待命接抛球 (Ctrl+Alt+B)").as_ptr(),
+            );
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.pet == PetId::BlackCat { MF_CHECKED } else { 0 },
+            CMD_PET_BLACK,
+            wide(&format!("形象：{}", PetId::BlackCat.label())).as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.pet == PetId::OrangeCat { MF_CHECKED } else { 0 },
+            CMD_PET_ORANGE,
+            wide(&format!("形象：{}", PetId::OrangeCat.label())).as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.pet == PetId::Schnauzer { MF_CHECKED } else { 0 },
+            CMD_PET_SCHNAUZER,
+            wide(&format!("形象：{}", PetId::Schnauzer.label())).as_ptr(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+        AppendMenuW(
+            menu,
+            MF_STRING | if (ms.scale - 0.85).abs() < 0.05 { MF_CHECKED } else { 0 },
+            CMD_SIZE_SM,
+            wide("尺寸：小").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if (ms.scale - 1.16).abs() < 0.05 { MF_CHECKED } else { 0 },
+            CMD_SIZE_MD,
+            wide("尺寸：中").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if (ms.scale - 1.45).abs() < 0.05 { MF_CHECKED } else { 0 },
+            CMD_SIZE_LG,
+            wide("尺寸：大").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.debug_bones { MF_CHECKED } else { 0 },
+            CMD_DEBUG_BONES,
+            wide("显示骨骼 (Debug)").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            CMD_MEOW,
+            wide(if ms.pet.is_dog() { "汪一下 (Woof!)" } else { "喵一下 (Meow!)" }).as_ptr(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, CMD_EXIT, wide("退出并恢复原始鼠标").as_ptr());
+
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(ms.tray_hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+            pt.x,
+            pt.y,
+            0,
+            ms.tray_hwnd,
+            null(),
+        ) as usize;
+        PostMessageW(ms.tray_hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        cmd
+    }
+}
+
+impl AppState {
+    fn menu_state(&self) -> MenuState {
+        MenuState {
+            tray_hwnd: self.tray_hwnd,
+            enabled: self.enabled,
+            grey_dot_mode: self.grey_dot_mode,
+            sound_enabled: self.sound_enabled,
+            yarn_enabled: self.yarn_enabled,
+            ball_play_mode: self.ball_play_mode,
+            pet: self.pet,
+            scale: self.scale,
+            debug_bones: self.debug_bones,
+        }
+    }
+
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        unsafe {
+            if enabled {
+                if self.grey_dot_mode {
+                    self.cursor_mgr.apply_grey_dot();
+                } else {
+                    self.cursor_mgr.restore_original();
+                }
+                ShowWindow(self.hwnd, SW_SHOWNA);
+                if self.yarn_enabled {
+                    ShowWindow(self.yarn_hwnd, SW_SHOWNA);
+                }
+            } else {
+                self.cancel_yarn_drag(false);
+                self.audio.update_loops(self.pet, ClipId::Idle, false, false);
+                self.cursor_mgr.restore_original();
+                ShowWindow(self.hwnd, SW_HIDE);
+                ShowWindow(self.yarn_hwnd, SW_HIDE);
+            }
+        }
+        self.update_tray_tooltip();
+    }
+
+    fn set_grey_dot_mode(&mut self, use_dot: bool) {
+        self.grey_dot_mode = use_dot;
+        if self.enabled {
+            if use_dot {
+                self.cursor_mgr.apply_grey_dot();
+            } else {
+                self.cursor_mgr.restore_original();
+            }
+        }
+        self.update_tray_tooltip();
+    }
+
+    fn set_scale(&mut self, new_scale: f32) {
+        self.scale = new_scale;
+        self.controller.set_scale(new_scale);
+        let (wl, wt, ww, wh) = query_work_area();
+        self.yarn.set_bounds(wl, wt, ww, wh, new_scale, false);
+    }
+
+    fn set_ball_play_mode(&mut self, on: bool) {
+        if on && !self.pet.is_dog() {
+            return;
+        }
+        self.ball_play_mode = on;
+        self.controller.set_ball_play_mode(on);
+        if on && !self.yarn_enabled {
+            self.yarn_enabled = true;
+            let (wl, wt, ww, wh) = query_work_area();
+            self.yarn.set_bounds(wl, wt, ww, wh, self.scale, false);
+            if self.enabled {
+                unsafe {
+                    ShowWindow(self.yarn_hwnd, SW_SHOWNA);
+                }
+            }
+        }
+        self.update_tray_tooltip();
+    }
+
+    fn set_pet(&mut self, pet: PetId) {
+        self.pet = pet;
+        if !pet.is_dog() {
+            self.ball_play_mode = false;
+        }
+        self.controller.set_pet(pet);
+        self.yarn.set_kind(if pet.is_dog() {
+            ToyKind::HoleyBall
+        } else {
+            ToyKind::Yarn
+        });
+        let new_icon = create_tray_icon(pet);
+        if !new_icon.is_null() {
+            unsafe {
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = self.tray_hwnd;
+                nid.uID = TRAY_UID;
+                nid.uFlags = NIF_ICON;
+                nid.hIcon = new_icon;
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+                if !self.tray_icon.is_null() {
+                    DestroyIcon(self.tray_icon);
+                }
+            }
+            self.tray_icon = new_icon;
+        }
+    }
+
+    fn handle_command(&mut self, cmd: usize) {
+        unsafe {
+            match cmd {
+                CMD_TOGGLE_ENABLED => self.set_enabled(!self.enabled),
+                CMD_MODE_DOT => self.set_grey_dot_mode(true),
+                CMD_MODE_SYSTEM => self.set_grey_dot_mode(false),
+                CMD_SOUND_TOGGLE => {
+                    self.sound_enabled = !self.sound_enabled;
+                    self.audio.set_enabled(self.sound_enabled);
+                }
+                CMD_YARN_TOGGLE => {
+                    self.yarn_enabled = !self.yarn_enabled;
+                    if self.yarn_enabled {
+                        let (wl, wt, ww, wh) = query_work_area();
+                        self.yarn.set_bounds(wl, wt, ww, wh, self.scale, true);
+                        if self.enabled {
+                            ShowWindow(self.yarn_hwnd, SW_SHOWNA);
+                        }
+                    } else {
+                        self.cancel_yarn_drag(false);
+                        ShowWindow(self.yarn_hwnd, SW_HIDE);
+                    }
+                }
+                CMD_PLAY_BALL_MODE => {
+                    self.set_ball_play_mode(!self.ball_play_mode);
+                    self.tick();
+                }
+                CMD_PET_BLACK => {
+                    self.set_pet(PetId::BlackCat);
+                    self.tick();
+                }
+                CMD_PET_ORANGE => {
+                    self.set_pet(PetId::OrangeCat);
+                    self.tick();
+                }
+                CMD_PET_SCHNAUZER => {
+                    self.set_pet(PetId::Schnauzer);
+                    self.tick();
+                }
+                CMD_SIZE_SM => self.set_scale(0.85),
+                CMD_SIZE_MD => self.set_scale(1.16),
+                CMD_SIZE_LG => self.set_scale(1.45),
+                CMD_DEBUG_BONES => self.debug_bones = !self.debug_bones,
+                CMD_MEOW => self.controller.trigger_meow(1.0),
+                CMD_EXIT => {
+                    self.audio.set_enabled(false);
+                    self.cursor_mgr.restore_original();
+                    PostQuitMessage(0);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn ball_grab_hit_test(&self, sx: f32, sy: f32) -> bool {
+        if self.pet.is_dog() {
+            let (cx, cy) = self.yarn.center_screen();
+            let extra = if self.ball_play_mode { 18.0 } else { 10.0 };
+            (sx - cx).hypot(sy - cy) <= self.yarn.r + extra
+        } else {
+            self.yarn.opaque_hit_test(sx, sy)
+        }
+    }
+
+    fn finish_dog_ball_throw(&mut self) {
+        let Some(p) = self.yarn_press.take() else {
+            self.controller.set_mouse_holding_ball(false);
+            self.drag_hist.clear();
+            return;
+        };
+        self.controller.set_mouse_holding_ball(false);
+        let dist = (p.px - p.x0).hypot(p.py - p.y0);
+        if p.dragging || dist > 8.0 {
+            let (mut svx, mut svy) = self.compute_drag_throw_vel();
+            let mut s_scr = svx.hypot(svy);
+            if s_scr < 60.0 {
+                let ysp = self.yarn.vx.hypot(self.yarn.vz * SE);
+                if ysp >= 60.0 {
+                    svx = self.yarn.vx;
+                    svy = self.yarn.vz * SE;
+                    s_scr = ysp;
+                } else if dist > 16.0 {
+                    let dx = p.px - p.x0;
+                    let dy = p.py - p.y0;
+                    let dl = dx.hypot(dy).max(1.0);
+                    svx = dx / dl * 180.0;
+                    svy = dy / dl * 180.0;
+                    s_scr = 180.0;
+                }
+            }
+            let vx = svx * 0.50;
+            let vz = (svy / SE) * 0.42;
+            let t_soft = ((s_scr - 60.0) / 490.0).clamp(0.0, 1.0);
+            let t_hard = ((s_scr - 550.0) / 1450.0).clamp(0.0, 1.0);
+            let base_vy = if s_scr < 550.0 {
+                250.0 + 130.0 * t_soft * t_soft * (3.0 - 2.0 * t_soft)
+            } else {
+                380.0 + 220.0 * t_hard * t_hard * (3.0 - 2.0 * t_hard)
+            };
+            let up_boost = (-svy).max(0.0) * 0.08;
+            let vy = (base_vy + up_boost).clamp(240.0, 640.0);
+            self.yarn.throw_with_vel(vx, vz, vy);
+            let (lx, ldy, ta) = self.yarn.predict_landing();
+            self.controller.update_ball_state(
+                self.yarn.x,
+                self.yarn.depth_y(),
+                self.yarn.y,
+                self.yarn.vx,
+                self.yarn.vz,
+            );
+            self.controller.update_ball_landing(lx, ldy, ta, self.yarn.vy);
+            self.controller.on_ball_thrown(
+                self.yarn.x,
+                self.yarn.depth_y(),
+                self.yarn.vx,
+                self.yarn.vz,
+            );
+        } else if !self.ball_play_mode {
+            // Stationary short click on ball outside Play Ball Mode: swat/kick it!
+            self.controller.handle_event(MouseEvent::Down(MouseButton::Left));
+        }
+        self.drag_hist.clear();
+    }
+
+    fn cancel_yarn_drag(&mut self, throw_ball: bool) {
+        if self.pet.is_dog() {
+            if throw_ball {
+                self.finish_dog_ball_throw();
+            } else {
+                self.drag_hist.clear();
+                self.yarn_press = None;
+                self.controller.set_mouse_holding_ball(false);
+                self.yarn.vx = 0.0;
+                self.yarn.vz = 0.0;
+            }
+            return;
+        }
+        self.drag_hist.clear();
+        if let Some(p) = self.yarn_press.take() {
+            if p.dragging {
+                self.controller.drop_grab();
+                if throw_ball {
+                    let sp = self.yarn.vx.hypot(self.yarn.vz);
+                    let k = if sp < 60.0 { 0.0 } else { (1100.0 / sp).min(1.0) };
+                    self.yarn.vx *= k;
+                    self.yarn.vz *= k;
+                } else {
+                    self.yarn.vx = 0.0;
+                    self.yarn.vz = 0.0;
+                }
+            }
+        }
+    }
+
+    fn compute_drag_throw_vel(&self) -> (f32, f32) {
+        let Some(&(lx, ly, lt)) = self.drag_hist.back() else {
+            return (0.0, 0.0);
+        };
+        let mut oldest = (lx, ly, lt);
+        for &(sx, sy, st) in self.drag_hist.iter().rev() {
+            oldest = (sx, sy, st);
+            if lt.duration_since(st).as_secs_f32() >= 0.085 {
+                break;
+            }
+        }
+        let dt = lt.duration_since(oldest.2).as_secs_f32();
+        if dt < 0.008 {
+            return (0.0, 0.0);
+        }
+        let svx = (lx - oldest.0) / dt;
+        let svy = (ly - oldest.1) / dt;
+        if svx.hypot(svy) < 50.0 {
+            (0.0, 0.0)
+        } else {
+            (svx, svy)
+        }
+    }
+
+    fn start_yarn_drag_if_ready(&mut self) {
+        if self.pet.is_dog() && self.controller.is_ball_in_mouth() {
+            self.yarn_press = None;
+            self.drag_hist.clear();
+            return;
+        }
+        let Some(ref mut p) = self.yarn_press else { return };
+        if p.dragging {
+            return;
+        }
+        if self.pet.is_dog() {
+            let moved = (p.px - p.x0).hypot(p.py - p.y0) > 5.0;
+            let held = p.started_at.elapsed().as_millis() >= 140;
+            if moved || held {
+                p.dragging = true;
+                p.drag_t = 0.0;
+                self.controller.set_mouse_holding_ball(true);
+            }
+            return;
+        }
+        let moved = (p.px - p.x0).hypot(p.py - p.y0) > 10.0;
+        let held = p.started_at.elapsed().as_millis() >= 260;
+        if moved || held {
+            let h = self.yarn.r * 1.45 / self.scale.max(0.2);
+            let dy = self.yarn.r * SE;
+            if self.controller.grab(h, dy) {
+                p.dragging = true;
+                p.drag_t = 0.0;
+            }
+        }
+    }
+
+    fn update_tray_tooltip(&self) {
+        let tip = if self.enabled {
+            if self.ball_play_mode && self.pet.is_dog() {
+                "Cat Cursor (玩球模式·原地待命) | Ctrl+Alt+B 退出"
+            } else if self.grey_dot_mode {
+                "Cat Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标"
+            } else {
+                "Cat Cursor (运行中·伴随模式) | Ctrl+Alt+R 恢复原始鼠标"
+            }
+        } else {
+            "Cat Cursor (已暂停·原始鼠标) | Ctrl+Alt+C 启用"
+        };
+        unsafe {
+            let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+            nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            nid.hWnd = self.tray_hwnd;
+            nid.uID = TRAY_UID;
+            nid.uFlags = NIF_TIP;
+            copy_wide_fixed(&mut nid.szTip, tip);
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
+    fn apply_z_order(&self, yarn_front: bool) {
+        unsafe {
+            let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+            if yarn_front {
+                SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+                SetWindowPos(self.yarn_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            } else {
+                SetWindowPos(self.yarn_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+                SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            }
+        }
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let dt = (now - self.last_tick).as_secs_f32().clamp(0.001, 0.05);
+        self.last_tick = now;
+
+        if !self.enabled {
+            self.hook.drain(&mut self.event_buf);
+            self.event_buf.clear();
+            return;
+        }
+
+        let mut pt = POINT { x: 0, y: 0 };
+        unsafe {
+            GetCursorPos(&mut pt);
+        }
+
+        self.event_buf.clear();
+        self.hook.drain(&mut self.event_buf);
+        let skip_left = (self.yarn_enabled
+            && (self.yarn_press.is_some() || self.ball_grab_hit_test(pt.x as f32, pt.y as f32)))
+            || (self.pet.is_dog() && self.ball_play_mode);
+        let n_moves = self.event_buf.iter().filter(|e| matches!(e, MouseEvent::Move(_, _))).count();
+        let dt_ms = (dt.clamp(0.001, 0.05) * 1000.0) as f64;
+        let base_ms = self.controller.now_ms();
+        let mut move_i = 0usize;
+        let mut events = std::mem::take(&mut self.event_buf);
+        for ev in events.drain(..) {
+            match ev {
+                MouseEvent::Down(MouseButton::Left)
+                    if self.enabled
+                        && self.yarn_enabled
+                        && self.pet.is_dog()
+                        && !self.controller.is_ball_in_mouth()
+                        && self.ball_grab_hit_test(pt.x as f32, pt.y as f32) =>
+                {
+                    let now = Instant::now();
+                    self.drag_hist.clear();
+                    self.drag_hist.push_back((pt.x as f32, pt.y as f32, now));
+                    self.yarn_press = Some(YarnPress {
+                        x0: pt.x as f32,
+                        y0: pt.y as f32,
+                        px: pt.x as f32,
+                        py: pt.y as f32,
+                        started_at: now,
+                        dragging: self.ball_play_mode,
+                        drag_t: 0.0,
+                    });
+                    if self.ball_play_mode {
+                        self.controller.set_mouse_holding_ball(true);
+                    }
+                    continue;
+                }
+                MouseEvent::Up(MouseButton::Left) if self.pet.is_dog() && self.yarn_press.is_some() => {
+                    self.finish_dog_ball_throw();
+                    continue;
+                }
+                _ => {}
+            }
+            if skip_left && matches!(ev, MouseEvent::Down(MouseButton::Left)) {
+                continue;
+            }
+            if let MouseEvent::Move(x, y) = ev {
+                move_i += 1;
+                let t = base_ms + dt_ms * (move_i as f64 / (n_moves + 1) as f64);
+                if self.pet.is_dog() {
+                    if let Some(ref mut p) = self.yarn_press {
+                        p.px = x as f32;
+                        p.py = y as f32;
+                        self.drag_hist.push_back((x as f32, y as f32, Instant::now()));
+                        while self.drag_hist.len() > 24 {
+                            self.drag_hist.pop_front();
+                        }
+                    }
+                }
+                self.controller.pointer_move(x as f32, y as f32, t);
+            } else {
+                self.controller.handle_event(ev);
+            }
+        }
+        self.event_buf = events;
+
+        if self.pet.is_dog() && self.yarn_press.is_some() {
+            if let Some(ref mut p) = self.yarn_press {
+                p.px = pt.x as f32;
+                p.py = pt.y as f32;
+                self.drag_hist.push_back((pt.x as f32, pt.y as f32, Instant::now()));
+                while self.drag_hist.len() > 20 {
+                    self.drag_hist.pop_front();
+                }
+            }
+            // Safety fallback if mouse button was released outside the hook queue
+            let lbtn_down = unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 };
+            if !lbtn_down {
+                self.finish_dog_ball_throw();
+            }
+        }
+
+        if n_moves == 0 {
+            self.controller.sync_cursor_pos(pt.x as f32, pt.y as f32);
+        }
+        if self.yarn_enabled {
+            self.start_yarn_drag_if_ready();
+            self.controller.update_ball_state(
+                self.yarn.x,
+                self.yarn.depth_y(),
+                self.yarn.y,
+                self.yarn.vx,
+                self.yarn.vz,
+            );
+            let (lx, ldy, ta) = self.yarn.predict_landing();
+            self.controller.update_ball_landing(lx, ldy, ta, self.yarn.vy);
+        }
+
+        let busy = self.cursor_mgr.is_system_busy();
+        let frame = self.controller.step(dt, busy);
+
+        // Drive WinMM audio engine from exact controller events.
+        if frame.clip != frame.prev_clip {
+            self.audio.on_state_change(frame.prev_clip, frame.clip);
+        }
+        if let Some((side, hx, hy)) = frame.hit {
+            self.audio.play_paw(side == MouseButton::Middle);
+            if self.yarn_enabled {
+                let mut kicked = self.yarn.on_paw_hit(side, hx, hy, frame.yaw, frame.scale);
+                if !kicked {
+                    let paw_x = frame.x + frame.yaw.sin() * 41.8 * frame.scale;
+                    let paw_y = frame.y + frame.yaw.cos() * 41.8 * frame.scale * SE;
+                    kicked = self.yarn.on_paw_hit(side, paw_x, paw_y, frame.yaw, frame.scale);
+                }
+                if kicked && self.pet.is_dog() {
+                    self.controller.on_ball_thrown(
+                        self.yarn.x,
+                        self.yarn.depth_y(),
+                        self.yarn.vx,
+                        self.yarn.vz,
+                    );
+                }
+            }
+        }
+        if frame.catch_fired {
+            self.audio.play_catch();
+        }
+        if frame.pant_breath_fired {
+            self.audio.play_pant_breath();
+        }
+        if frame.scratch_tap_fired {
+            self.audio.play_scratch_tap();
+        }
+        if let Some(loud) = frame.meow_fired {
+            self.audio.play_meow(self.pet, loud);
+        }
+        self.audio.update_loops(self.pet, frame.clip, true, frame.belly_rub_active);
+
+        // Update & render yarn/holey ball (pixel-locked inside pet overlay when the Schnauzer holds it in her mouth).
+        let mut dragging_yarn = false;
+        let mut mouth_held = false;
+        if self.yarn_enabled {
+            if let Some((mx, m_depth_y, my)) = frame.mouth_ball {
+                self.yarn.set_held_in_mouth(mx, m_depth_y, my);
+                mouth_held = true;
+            } else if let Some((dx, d_depth_y, dvx, dvz)) = frame.ball_drop {
+                self.yarn.set_held_in_mouth(dx, d_depth_y, 14.0 * self.scale);
+                self.yarn.throw_with_vel(dvx, dvz, 120.0);
+                self.audio.play_drop();
+                self.yarn.step(dt, false);
+            } else if self.pet.is_dog() {
+                if let Some(ref mut p) = self.yarn_press {
+                    if p.dragging {
+                        dragging_yarn = true;
+                        p.drag_t += dt;
+                        let lift_y = 26.0 * self.scale;
+                        self.yarn.carry_air(p.px, (p.py + lift_y * CE) / SE, lift_y, dt);
+                    }
+                }
+                self.yarn_under_paw = false;
+                self.yarn.step(dt, dragging_yarn);
+            } else {
+                if let Some(ref mut p) = self.yarn_press {
+                    if p.dragging {
+                        dragging_yarn = true;
+                        p.drag_t += dt;
+                        let g_blend = frame.grip.map(|g| g.2).unwrap_or(0.0);
+                        let ma = frame.hotspot.0;
+                        let x_scr = frame.hotspot.1 + self.yarn.r * SE;
+                        let b = (1.0 - (-dt / 0.035).exp()).max((p.drag_t / 0.3).min(1.0));
+                        let yaw_r = frame.pose.root.yaw;
+                        let (gx, gy) = match frame.grip {
+                            Some((x, y, _, _)) => (
+                                x + yaw_r.sin() * self.yarn.r * 0.85,
+                                y + yaw_r.cos() * self.yarn.r * 0.85 * CE,
+                            ),
+                            None => (0.0, 0.0),
+                        };
+                        let mx = ma + (gx - ma) * g_blend;
+                        let py = x_scr + (gy - x_scr) * g_blend;
+                        self.yarn.carry(
+                            self.yarn.x + (mx - self.yarn.x) * b,
+                            self.yarn.z + (py / SE - self.yarn.z) * b,
+                            dt,
+                        );
+                    }
+                }
+                let has_grip = frame.grip.is_some();
+                self.yarn_under_paw = (dragging_yarn && has_grip)
+                    || (self.yarn_under_paw && has_grip)
+                    || (self.yarn_under_paw && (self.yarn.x - frame.x).hypot(self.yarn.z - frame.y / SE) < 30.0 * frame.scale + self.yarn.r);
+
+                self.yarn.step(dt, dragging_yarn);
+            }
+
+            self.yarn_pixmap.fill(Color::TRANSPARENT);
+            if !mouth_held {
+                self.yarn.render_into(&mut self.yarn_pixmap, YARN_ORIGIN, YARN_ORIGIN);
+            }
+            let yx = (self.yarn.x - YARN_ORIGIN).round() as i32;
+            let yy = (self.yarn.depth_y() - YARN_ORIGIN).round() as i32;
+            self.yarn_surface.present(self.yarn_hwnd, &self.yarn_pixmap, yx, yy);
+        }
+
+        // Render pet overlay anchored at ground origin (ORIGIN_X, ORIGIN_Y).
+        self.renderer.render_frame_with_toy(
+            &mut self.pixmap,
+            &frame.pose,
+            self.pet,
+            ORIGIN_X,
+            ORIGIN_Y,
+            frame.scale,
+            self.debug_bones,
+            if mouth_held { Some(&mut self.yarn) } else { None },
+        );
+        let win_x = (frame.x - ORIGIN_X).round() as i32;
+        let win_y = (frame.y - ORIGIN_Y).round() as i32;
+        self.surface.present(self.hwnd, &self.pixmap, win_x, win_y);
+
+        // Depth-sort cat and yarn windows (pause while tray popup menu is open).
+        let yarn_front = self.yarn_enabled && !mouth_held && !self.yarn_under_paw && self.yarn.depth_y() > frame.y;
+        self.topmost_counter = self.topmost_counter.wrapping_add(1);
+        if !self.menu_open && (yarn_front != self.yarn_in_front || self.topmost_counter % 60 == 0) {
+            self.yarn_in_front = yarn_front;
+            self.apply_z_order(yarn_front);
+        }
+    }
+}
+
+fn create_tray_icon(pet: PetId) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    let size = 32u32;
+    let mut pm = match Pixmap::new(size, size) {
+        Some(p) => p,
+        None => return null_mut(),
+    };
+    let mut renderer = RigRenderer::new();
+    let mut pose = sample_clip_for(pet, ClipId::Idle, 0.0, -25.0 * DEG);
+    pose.root.yaw = -25.0 * DEG;
+    pose.shadow_alpha = 0.0;
+    renderer.render_at(&mut pm, &pose, pet, 16.0, 27.0, 0.34, false);
+
+    unsafe {
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size as i32,
+                biHeight: -(size as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [std::mem::zeroed()],
+        };
+        let mut bits: *mut std::ffi::c_void = null_mut();
+        let hbm_color =
+            CreateDIBSection(null_mut(), &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if hbm_color.is_null() || bits.is_null() {
+            return null_mut();
+        }
+        let dst = std::slice::from_raw_parts_mut(bits as *mut u8, (size * size * 4) as usize);
+        for (d, s) in dst.chunks_exact_mut(4).zip(pm.data().chunks_exact(4)) {
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[3];
+        }
+        let mask_bytes = [0u8; 32 * 4];
+        let hbm_mask = CreateBitmap(size as i32, size as i32, 1, 1, mask_bytes.as_ptr() as *const _);
+        let ii = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: hbm_mask,
+            hbmColor: hbm_color,
+        };
+        let icon = CreateIconIndirect(&ii);
+        DeleteObject(hbm_color);
+        DeleteObject(hbm_mask);
+        icon
+    }
+}
+
+unsafe extern "system" fn yarn_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN => {
+            let mut is_dog = false;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow().as_ref() {
+                    is_dog = st.pet.is_dog();
+                }
+            });
+            if is_dog {
+                // Global WH_MOUSE_LL hook drives dog ball grab/drag/throw reliably without SetCapture.
+                return 0;
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            SetCapture(hwnd);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if st.enabled && st.yarn_enabled {
+                        let now = Instant::now();
+                        st.drag_hist.clear();
+                        st.drag_hist.push_back((pt.x as f32, pt.y as f32, now));
+                        st.yarn_press = Some(YarnPress {
+                            x0: pt.x as f32,
+                            y0: pt.y as f32,
+                            px: pt.x as f32,
+                            py: pt.y as f32,
+                            started_at: now,
+                            dragging: false,
+                            drag_t: 0.0,
+                        });
+                    }
+                }
+            });
+            0
+        }
+        WM_MOUSEMOVE => {
+            let mut is_dog = false;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow().as_ref() {
+                    is_dog = st.pet.is_dog();
+                }
+            });
+            if is_dog {
+                return 0;
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(ref mut p) = st.yarn_press {
+                        p.px = pt.x as f32;
+                        p.py = pt.y as f32;
+                        st.drag_hist.push_back((pt.x as f32, pt.y as f32, Instant::now()));
+                        while st.drag_hist.len() > 16 {
+                            st.drag_hist.pop_front();
+                        }
+                    }
+                }
+            });
+            0
+        }
+        WM_LBUTTONUP => {
+            let mut is_dog = false;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow().as_ref() {
+                    is_dog = st.pet.is_dog();
+                }
+            });
+            if is_dog {
+                return 0;
+            }
+            ReleaseCapture();
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    if let Some(p) = st.yarn_press.take() {
+                        if p.dragging {
+                            st.controller.drop_grab();
+                            let sp = st.yarn.vx.hypot(st.yarn.vz);
+                            let k = if sp < 60.0 { 0.0 } else { (1100.0 / sp).min(1.0) };
+                            st.yarn.vx *= k;
+                            st.yarn.vz *= k;
+                        } else {
+                            // Short click on ball: swat and kick it!
+                            st.controller.handle_event(MouseEvent::Down(MouseButton::Left));
+                        }
+                        st.drag_hist.clear();
+                    }
+                }
+            });
+            0
+        }
+        WM_CAPTURECHANGED => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.cancel_yarn_drag(false);
+                }
+            });
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn overlay_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_TIMER if wparam == TIMER_ID => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.tick();
+                }
+            });
+            0
+        }
+        WM_HOTKEY => {
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    match wparam as i32 {
+                        HOTKEY_RESTORE => st.set_enabled(false),
+                        HOTKEY_TOGGLE => st.set_enabled(!st.enabled),
+                        HOTKEY_BALL_MODE => {
+                            if st.pet.is_dog() {
+                                st.set_ball_play_mode(!st.ball_play_mode);
+                                st.tick();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            0
+        }
+        WM_TRAY => {
+            match lparam as u32 {
+                WM_LBUTTONUP => {
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            st.set_enabled(!st.enabled);
+                        }
+                    });
+                }
+                WM_RBUTTONUP => {
+                    let ms = STATE.with(|cell| {
+                        cell.borrow_mut().as_mut().map(|st| {
+                            st.menu_open = true;
+                            st.menu_state()
+                        })
+                    });
+                    if let Some(ms) = ms {
+                        let cmd = show_tray_menu(ms);
+                        STATE.with(|cell| {
+                            if let Some(st) = cell.borrow_mut().as_mut() {
+                                st.menu_open = false;
+                                if cmd != 0 {
+                                    st.handle_command(cmd);
+                                }
+                            }
+                        });
+                    }
+                }
+                _ => {}
+            }
+            0
+        }
+        WM_COMMAND => {
+            let cmd = wparam & 0xFFFF;
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.handle_command(cmd);
+                }
+            });
+            0
+        }
+        WM_QUERYENDSESSION => 1,
+        WM_ENDSESSION | WM_CLOSE => {
+            restore_system_cursors();
+            PostQuitMessage(0);
+            0
+        }
+        WM_DESTROY => {
+            KillTimer(hwnd, TIMER_ID);
+            UnregisterHotKey(hwnd, HOTKEY_RESTORE);
+            UnregisterHotKey(hwnd, HOTKEY_TOGGLE);
+            UnregisterHotKey(hwnd, HOTKEY_BALL_MODE);
+            STATE.with(|cell| {
+                if let Some(mut st) = cell.borrow_mut().take() {
+                    st.audio.set_enabled(false);
+                    let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                    nid.hWnd = hwnd;
+                    nid.uID = TRAY_UID;
+                    Shell_NotifyIconW(NIM_DELETE, &nid);
+                    if !st.tray_icon.is_null() {
+                        DestroyIcon(st.tray_icon);
+                    }
+                    st.cursor_mgr.restore_original();
+                }
+            });
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
+    let tray_cls = wide("CatCursorTrayClass");
+    let cat_cls = wide("CatCursorOverlayClass");
+    let yarn_cls = wide("CatCursorYarnClass");
+    let hinst = unsafe { GetModuleHandleW(null()) };
+
+    unsafe {
+        let twc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: null_mut(),
+            hCursor: null_mut(),
+            hbrBackground: null_mut(),
+            lpszMenuName: null(),
+            lpszClassName: tray_cls.as_ptr(),
+        };
+        RegisterClassW(&twc);
+
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(overlay_wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: null_mut(),
+            hCursor: null_mut(),
+            hbrBackground: null_mut(),
+            lpszMenuName: null(),
+            lpszClassName: cat_cls.as_ptr(),
+        };
+        RegisterClassW(&wc);
+
+        let ywc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(yarn_wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: null_mut(),
+            hCursor: null_mut(),
+            hbrBackground: null_mut(),
+            lpszMenuName: null(),
+            lpszClassName: yarn_cls.as_ptr(),
+        };
+        RegisterClassW(&ywc);
+    }
+
+    // Hidden 0x0 owner window WITHOUT WS_EX_NOACTIVATE/WS_EX_TRANSPARENT so TrackPopupMenu works reliably.
+    let tray_hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            tray_cls.as_ptr(),
+            wide("Cat Cursor Tray").as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            hinst,
+            null(),
+        )
+    };
+    if tray_hwnd.is_null() {
+        return Err("CreateWindowExW(tray) failed");
+    }
+
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            cat_cls.as_ptr(),
+            wide("Cat Cursor").as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            OVERLAY_SIZE,
+            OVERLAY_SIZE,
+            null_mut(),
+            null_mut(),
+            hinst,
+            null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err("CreateWindowExW(cat) failed");
+    }
+
+    // No WS_EX_TRANSPARENT on yarn window: alpha==0 passes straight through, opaque yarn ball accepts drags!
+    let yarn_hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            yarn_cls.as_ptr(),
+            wide("Cat Cursor Yarn").as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            YARN_SIZE,
+            YARN_SIZE,
+            null_mut(),
+            null_mut(),
+            hinst,
+            null(),
+        )
+    };
+    if yarn_hwnd.is_null() {
+        return Err("CreateWindowExW(yarn) failed");
+    }
+
+    let surface = LayeredSurface::new(OVERLAY_SIZE)?;
+    let yarn_surface = LayeredSurface::new(YARN_SIZE)?;
+    let pixmap = Pixmap::new(OVERLAY_SIZE as u32, OVERLAY_SIZE as u32)
+        .ok_or("failed to allocate overlay pixmap")?;
+    let yarn_pixmap = Pixmap::new(YARN_SIZE as u32, YARN_SIZE as u32)
+        .ok_or("failed to allocate yarn pixmap")?;
+    let hook = MouseHook::install()?;
+    let mut cursor_mgr = CursorManager::new();
+    cursor_mgr.apply_grey_dot();
+
+    let (wl, wt, ww, wh) = query_work_area();
+    let mut pt = POINT { x: 400, y: 400 };
+    unsafe {
+        GetCursorPos(&mut pt);
+    }
+    let tray_icon = create_tray_icon(initial_pet);
+
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = tray_hwnd;
+        nid.uID = TRAY_UID;
+        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY;
+        nid.hIcon = tray_icon;
+        copy_wide_fixed(
+            &mut nid.szTip,
+            "Cat Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标",
+        );
+        Shell_NotifyIconW(NIM_ADD, &nid);
+
+        RegisterHotKey(tray_hwnd, HOTKEY_RESTORE, MOD_CONTROL | MOD_ALT, b'R' as u32);
+        RegisterHotKey(tray_hwnd, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, b'C' as u32);
+        RegisterHotKey(tray_hwnd, HOTKEY_BALL_MODE, MOD_CONTROL | MOD_ALT, b'B' as u32);
+        SetTimer(tray_hwnd, TIMER_ID, TIMER_MS, None);
+        ShowWindow(hwnd, SW_SHOWNA);
+        ShowWindow(yarn_hwnd, SW_SHOWNA);
+    }
+
+    let mut init_ctrl = PetController::new(pt.x as f32, pt.y as f32, 1.16);
+    init_ctrl.set_pet(initial_pet);
+    let mut init_yarn = YarnBall::new(wl, wt, ww, wh, 1.16);
+    init_yarn.set_kind(if initial_pet.is_dog() {
+        ToyKind::HoleyBall
+    } else {
+        ToyKind::Yarn
+    });
+
+    STATE.with(|cell| {
+        *cell.borrow_mut() = Some(AppState {
+            tray_hwnd,
+            hwnd,
+            yarn_hwnd,
+            surface,
+            yarn_surface,
+            pixmap,
+            yarn_pixmap,
+            renderer: RigRenderer::new(),
+            controller: init_ctrl,
+            yarn: init_yarn,
+            yarn_press: None,
+            drag_hist: VecDeque::with_capacity(16),
+            yarn_under_paw: false,
+            yarn_in_front: false,
+            menu_open: false,
+            audio: AudioEngine::new(),
+            hook,
+            cursor_mgr,
+            tray_icon,
+            enabled: true,
+            grey_dot_mode: true,
+            sound_enabled: true,
+            yarn_enabled: true,
+            ball_play_mode: false,
+            pet: initial_pet,
+            scale: 1.16,
+            debug_bones: false,
+            last_tick: Instant::now(),
+            topmost_counter: 0,
+            event_buf: Vec::with_capacity(64),
+        });
+    });
+
+    STATE.with(|cell| {
+        if let Some(st) = cell.borrow_mut().as_mut() {
+            st.tick();
+        }
+    });
+
+    unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    restore_system_cursors();
+    Ok(())
+}

@@ -33,11 +33,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::audio::AudioEngine;
-use crate::controller::{MouseButton, MouseEvent, PetController};
+use crate::controller::{IconRect, MouseButton, MouseEvent, PetController};
 use crate::pet::PetId;
 use crate::pose::{sample_clip_for, ClipId, DEG};
 use crate::renderer::RigRenderer;
 use crate::win32::cursor::{restore_system_cursors, CursorManager};
+use crate::win32::desktop;
 use crate::win32::hook::MouseHook;
 use crate::yarn::{ToyKind, YarnBall};
 
@@ -71,6 +72,7 @@ const CMD_SOUND_TOGGLE: usize = 1012;
 const CMD_YARN_TOGGLE: usize = 1013;
 const CMD_PET_SCHNAUZER: usize = 1014;
 const CMD_PLAY_BALL_MODE: usize = 1015;
+const CMD_ICON_INTERACT: usize = 1016;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -229,6 +231,8 @@ struct AppState {
     sound_enabled: bool,
     yarn_enabled: bool,
     ball_play_mode: bool,
+    icon_interact_enabled: bool,
+    icon_scan_timer: f32,
     pet: PetId,
     scale: f32,
     debug_bones: bool,
@@ -249,6 +253,7 @@ struct MenuState {
     sound_enabled: bool,
     yarn_enabled: bool,
     ball_play_mode: bool,
+    icon_interact_enabled: bool,
     pet: PetId,
     scale: f32,
     debug_bones: bool,
@@ -302,6 +307,12 @@ fn show_tray_menu(ms: MenuState) -> usize {
                 wide("玩球模式：原地待命接抛球 (Ctrl+Alt+B)").as_ptr(),
             );
         }
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.icon_interact_enabled { MF_CHECKED } else { 0 },
+            CMD_ICON_INTERACT,
+            wide("桌面图标互动（转圈 / 蹦上 / 搭爪伸懒腰）").as_ptr(),
+        );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
         AppendMenuW(
@@ -372,6 +383,7 @@ impl AppState {
             sound_enabled: self.sound_enabled,
             yarn_enabled: self.yarn_enabled,
             ball_play_mode: self.ball_play_mode,
+            icon_interact_enabled: self.icon_interact_enabled,
             pet: self.pet,
             scale: self.scale,
             debug_bones: self.debug_bones,
@@ -418,6 +430,7 @@ impl AppState {
         self.scale = new_scale;
         self.controller.set_scale(new_scale);
         let (wl, wt, ww, wh) = query_work_area();
+        self.controller.set_work_area(wl, wt, ww, wh);
         self.yarn.set_bounds(wl, wt, ww, wh, new_scale, false);
     }
 
@@ -495,6 +508,13 @@ impl AppState {
                 CMD_PLAY_BALL_MODE => {
                     self.set_ball_play_mode(!self.ball_play_mode);
                     self.tick();
+                }
+                CMD_ICON_INTERACT => {
+                    self.icon_interact_enabled = !self.icon_interact_enabled;
+                    self.controller.set_icon_interact_enabled(self.icon_interact_enabled);
+                    if self.icon_interact_enabled {
+                        self.icon_scan_timer = 1.5;
+                    }
                 }
                 CMD_PET_SCHNAUZER => {
                     self.set_pet(PetId::Schnauzer);
@@ -818,6 +838,25 @@ impl AppState {
             );
             let (lx, ldy, ta) = self.yarn.predict_landing();
             self.controller.update_ball_landing(lx, ldy, ta, self.yarn.vy);
+        }
+
+        if self.enabled && self.icon_interact_enabled && !self.ball_play_mode {
+            self.icon_scan_timer += dt;
+            if self.icon_scan_timer >= 1.5 {
+                self.icon_scan_timer = 0.0;
+                let wa = query_work_area();
+                self.controller.set_work_area(wa.0, wa.1, wa.2, wa.3);
+                let icons: Vec<IconRect> = desktop::scan_visible_desktop_icons(wa)
+                    .into_iter()
+                    .map(|ic| IconRect {
+                        left: ic.left,
+                        top: ic.top,
+                        right: ic.right,
+                        bottom: ic.bottom,
+                    })
+                    .collect();
+                self.controller.set_desktop_icons(icons);
+            }
         }
 
         let busy = self.cursor_mgr.is_system_busy();
@@ -1385,6 +1424,7 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
     }
 
     let mut init_ctrl = PetController::new(pt.x as f32, pt.y as f32, 1.16);
+    init_ctrl.set_work_area(wl, wt, ww, wh);
     init_ctrl.set_pet(initial_pet);
     let mut init_yarn = YarnBall::new(wl, wt, ww, wh, 1.16);
     init_yarn.set_kind(if initial_pet.is_dog() {
@@ -1419,6 +1459,8 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
             sound_enabled: true,
             yarn_enabled: true,
             ball_play_mode: false,
+            icon_interact_enabled: true,
+            icon_scan_timer: 1.5,
             pet: initial_pet,
             scale: 1.16,
             debug_bones: false,

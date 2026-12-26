@@ -56,6 +56,12 @@ WH_MOUSE_LL (Down/Move/Up) + WH_KEYBOARD_LL (hook.rs)
 - 灰点鼠标始终被映射到宠物脚下同一 `y = 0` 地面：`x_world = sx / scale`，`z_world = sy / (scale * sin(22°))`。
 - 正常跟随时目标平衡位置位于正前方 `REACH = 41.8`，通过前向牵引（`tow`）+ 后退/侧闪避让（`back` / `dodge_side`）确保不与灰点重叠；玩球追逐与返程走专用 `step_fetch_run`，消除远距离单帧瞬移。
 
+## 桌面图标立体互动（`src/win32/desktop.rs` / `src/controller.rs`）
+
+- **零注入 MSAA 读取**：通过文档化 `oleacc.dll`（`AccessibleObjectFromWindow` → `IAccessible`）扫描 `Progman`/`WorkerW` → `SHELLDLL_DefView` → `SysListView32` 的图标矩形，结合 `EnumWindows` + `DwmGetWindowAttribute(DWMWA_CLOAKED)` 过滤被可见非最小化窗口遮挡的图标（每 `1.5s` 刷新，不跨进程注入内存）。
+- **三种立体动作**：`IconTrick::Orbit`（绕图标椭圆跑圈）、`IconTrick::Hop`（`ClipId::IconLeap` 蓄力抛物线蹦上图标顶端停靠观望，鼠标移动或图标被遮挡时自动快跳回地面）、`IconTrick::PawStretch`（`ClipId::IconPawStretch` 选择未贴边的一侧朝向图标并前伸抬起双前爪搭住边缘伸懒腰，后足稳定贴合阴影）。
+- 托盘菜单可随时开关「桌面图标互动」，且在玩球模式、喘气冷却与翻滚态下自动回避。
+
 ## 系统指针安全保障（`src/win32/cursor.rs`）
 
 - `SetSystemCursor` 会消耗传入句柄，每次应用均使用 `CopyIcon(self.dot_cursor)`；写入 `CreateIconIndirect` 前还原非预乘 straight RGB。

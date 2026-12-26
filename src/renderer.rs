@@ -3420,6 +3420,12 @@ pub fn render_schnauzer_qa_angles(dir: &Path) -> Result<(), String> {
         (ClipId::Purr360, 0.25, 0.0), (ClipId::Purr360, 0.25, -45.0), (ClipId::Purr360, 0.25, 45.0), (ClipId::Purr360, 0.25, -90.0),
         (ClipId::Sploot, 0.25, 0.0), (ClipId::Sploot, 0.25, -45.0), (ClipId::Sleep, 0.20, -45.0), (ClipId::Sleep, 0.20, -90.0),
     ])?;
+    save_sheet(&mut renderer, "qa_5_icon_actions.png", false, &[
+        (ClipId::IconLeap, 0.15, -60.0), (ClipId::IconLeap, 0.45, -60.0), (ClipId::IconLeap, 0.70, -60.0), (ClipId::IconLeap, 0.90, -60.0),
+        (ClipId::IconLeap, 0.15, 60.0), (ClipId::IconLeap, 0.45, 60.0), (ClipId::IconLeap, 0.70, 60.0), (ClipId::IconLeap, 0.90, 60.0),
+        (ClipId::IconPawStretch, 0.20, -75.0), (ClipId::IconPawStretch, 0.50, -75.0), (ClipId::IconPawStretch, 0.75, -75.0), (ClipId::IconPawStretch, 0.50, -45.0),
+        (ClipId::IconPawStretch, 0.20, 75.0), (ClipId::IconPawStretch, 0.50, 75.0), (ClipId::IconPawStretch, 0.75, 75.0), (ClipId::IconPawStretch, 0.50, 45.0),
+    ])?;
 
     // 2x2 showcase of the Schnauzer holding her coral-orange holey ball cleanly in her mouth
     let mut mp_pm = Pixmap::new(520, 480).ok_or_else(|| "failed to allocate qa_mouth_ball".to_string())?;

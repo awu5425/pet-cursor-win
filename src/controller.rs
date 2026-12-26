@@ -419,6 +419,102 @@ pub enum FetchPhase {
     Pant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IconRect {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl IconRect {
+    pub fn width(self) -> f32 {
+        (self.right - self.left).max(0.0)
+    }
+
+    pub fn height(self) -> f32 {
+        (self.bottom - self.top).max(0.0)
+    }
+
+    pub fn center_x(self) -> f32 {
+        0.5 * (self.left + self.right)
+    }
+
+    pub fn center_y(self) -> f32 {
+        0.5 * (self.top + self.bottom)
+    }
+
+    pub fn top_perch_y(self) -> f32 {
+        self.top + (self.height() * 0.14).clamp(10.0, 20.0)
+    }
+
+    pub fn paw_ledge_y(self) -> f32 {
+        self.top + (self.height() * 0.28).clamp(18.0, 34.0)
+    }
+
+    fn matches(self, other: IconRect, tol: f32) -> bool {
+        (self.center_x() - other.center_x()).hypot(self.center_y() - other.center_y()) <= tol
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconTrick {
+    Orbit,
+    Hop,
+    PawStretch,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum IconPhase {
+    Approach {
+        tx: f32,
+        ty: f32,
+        yaw: f32,
+        elapsed: f32,
+    },
+    Orbit {
+        dir: f32,
+        angle: f32,
+        traveled: f32,
+        total_angle: f32,
+        rx: f32,
+        ry: f32,
+    },
+    HopUp {
+        from_x: f32,
+        from_y: f32,
+        to_x: f32,
+        to_y: f32,
+    },
+    Perch {
+        elapsed: f32,
+        hold_s: f32,
+        tilted: bool,
+    },
+    HopDown {
+        from_x: f32,
+        from_y: f32,
+        to_x: f32,
+        to_y: f32,
+        fast: bool,
+    },
+    PawStretch {
+        yaw: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct IconActionState {
+    icon: IconRect,
+    trick: IconTrick,
+    phase: IconPhase,
+}
+
+const ICON_COOLDOWN_MS: f64 = 5500.0;
+const ICON_HOVER_TRIGGER_S: f32 = 1.5;
+const ICON_HOVER_DIST_PX: f32 = 105.0;
+const ICON_IDLE_RANGE_PX: f32 = 480.0;
+
 pub struct ControllerFrame {
     pub pose: PetPose,
     pub x: f32,
@@ -536,6 +632,14 @@ pub struct PetController {
     peekaboo_target: Option<(f32, f32)>,
     peekaboo_dodges: u8,
     peekaboo_t: f32,
+    desktop_icons: Vec<IconRect>,
+    icon_interact_enabled: bool,
+    icon_action: Option<IconActionState>,
+    last_icon_trick: Option<IconTrick>,
+    icon_cooldown_until_ms: f64,
+    work_area: (f32, f32, f32, f32),
+    #[cfg(test)]
+    forced_next_icon_trick: Option<IconTrick>,
     purr_hx: f32,
     purr_hz: f32,
     purr_len: f32,
@@ -680,6 +784,14 @@ impl PetController {
             peekaboo_target: None,
             peekaboo_dodges: 0,
             peekaboo_t: 0.0,
+            desktop_icons: Vec::new(),
+            icon_interact_enabled: true,
+            icon_action: None,
+            last_icon_trick: None,
+            icon_cooldown_until_ms: -1e9,
+            work_area: (0.0, 0.0, 1920.0, 1040.0),
+            #[cfg(test)]
+            forced_next_icon_trick: None,
             purr_hx: 0.0,
             purr_hz: 0.0,
             purr_len: 40.0,
@@ -801,7 +913,183 @@ impl PetController {
         pick
     }
 
+    pub fn set_work_area(&mut self, wl: f32, wt: f32, ww: f32, wh: f32) {
+        self.work_area = (wl, wt, ww.max(320.0), wh.max(240.0));
+    }
+
+    pub fn set_icon_interact_enabled(&mut self, on: bool) {
+        self.icon_interact_enabled = on;
+        if !on {
+            self.cancel_icon_action(true);
+        }
+    }
+
+    pub fn set_desktop_icons(&mut self, icons: Vec<IconRect>) {
+        if let Some(act) = self.icon_action {
+            let still_visible = icons.iter().any(|ic| ic.matches(act.icon, 24.0));
+            if !still_visible {
+                self.cancel_icon_action(true);
+            }
+        }
+        self.desktop_icons = icons;
+    }
+
+    fn clamp_in_work_area(&self, x: f32, y: f32, pad: f32) -> (f32, f32) {
+        let (wl, wt, ww, wh) = self.work_area;
+        let wr = wl + ww;
+        let wb = wt + wh;
+        (
+            x.clamp(wl + pad, (wr - pad).max(wl + pad)),
+            y.clamp(wt + pad, (wb - pad).max(wt + pad)),
+        )
+    }
+
+    fn icon_entry_point(&self, icon: IconRect, trick: IconTrick) -> (f32, f32, f32) {
+        let sc = self.scale;
+        let (wl, wt, ww, _wh) = self.work_area;
+        let wr = wl + ww;
+        let dog_x = self.hq_x(self.ox);
+        match trick {
+            IconTrick::Orbit => {
+                let rx = (icon.width() * 0.5 + 36.0 * sc).clamp(58.0 * sc, 130.0 * sc);
+                let side = if dog_x >= icon.center_x() { 1.0 } else { -1.0 };
+                let (tx, ty) = self.clamp_in_work_area(icon.center_x() + side * rx, icon.center_y(), 36.0);
+                let yaw = (icon.center_x() - tx).atan2((icon.center_y() - ty) / W_ELEV);
+                (tx, ty, yaw)
+            }
+            IconTrick::Hop => {
+                let side = if icon.left < wl + 100.0 * sc { 1.0 } else { -1.0 };
+                let (tx, ty) = self.clamp_in_work_area(
+                    icon.center_x() + side * 38.0 * sc,
+                    icon.bottom + 14.0 * sc,
+                    28.0,
+                );
+                let perch_y = icon.top_perch_y().max(wt + 46.0 * sc);
+                let yaw = (icon.center_x() - tx).atan2((perch_y - ty) / W_ELEV);
+                (tx, ty, yaw)
+            }
+            IconTrick::PawStretch => {
+                let use_right = if icon.left < wl + 130.0 * sc {
+                    true
+                } else if icon.right > wr - 130.0 * sc {
+                    false
+                } else {
+                    dog_x >= icon.center_x()
+                };
+                let (raw_x, yaw) = if use_right {
+                    (icon.right + 16.0 * sc, -75.0 * PI / 180.0)
+                } else {
+                    (icon.left - 16.0 * sc, 75.0 * PI / 180.0)
+                };
+                let (tx, ty) = self.clamp_in_work_area(raw_x, icon.paw_ledge_y() + 26.0 * sc, 28.0);
+                (tx, ty, yaw)
+            }
+        }
+    }
+
+    fn pick_next_icon_trick(&mut self, icon: IconRect) -> IconTrick {
+        #[cfg(test)]
+        if let Some(t) = self.forced_next_icon_trick.take() {
+            self.last_icon_trick = Some(t);
+            return t;
+        }
+        let (_, wt, _, _) = self.work_area;
+        let can_hop = icon.top >= wt + 42.0;
+        let candidates: &[IconTrick] = if can_hop {
+            &[IconTrick::Orbit, IconTrick::Hop, IconTrick::PawStretch]
+        } else {
+            &[IconTrick::Orbit, IconTrick::PawStretch]
+        };
+        let filtered: Vec<IconTrick> = candidates
+            .iter()
+            .copied()
+            .filter(|&c| self.last_icon_trick != Some(c))
+            .collect();
+        let pool = if filtered.is_empty() { candidates } else { &filtered };
+        let idx = (self.next_dog_rand01() * pool.len() as f32) as usize;
+        let pick = pool[idx.min(pool.len() - 1)];
+        self.last_icon_trick = Some(pick);
+        pick
+    }
+
+    fn start_icon_action(&mut self, icon: IconRect, trick: IconTrick) {
+        let (tx, ty, yaw) = self.icon_entry_point(icon, trick);
+        self.dash = None;
+        self.turn_to = None;
+        self.peekaboo_target = None;
+        self.swat = None;
+        self.swat_q.clear();
+        self.still_s = 0.0;
+        self.icon_action = Some(IconActionState {
+            icon,
+            trick,
+            phase: IconPhase::Approach {
+                tx,
+                ty,
+                yaw,
+                elapsed: 0.0,
+            },
+        });
+        if !matches!(self.clip, ClipId::Idle) {
+            self.switch_clip(ClipId::Idle, 0.16, 0.0);
+        }
+        self.gait = ClipId::Idle;
+        self.idle_t = 0.0;
+    }
+
+    fn cancel_icon_action(&mut self, fast_hop_down: bool) {
+        let Some(act) = self.icon_action else {
+            return;
+        };
+        match act.phase {
+            IconPhase::HopUp { from_x, from_y, .. } => {
+                self.icon_action = Some(IconActionState {
+                    icon: act.icon,
+                    trick: act.trick,
+                    phase: IconPhase::HopDown {
+                        from_x: self.hq_x(self.ox),
+                        from_y: self.jq_y(self.oz),
+                        to_x: from_x,
+                        to_y: from_y,
+                        fast: fast_hop_down,
+                    },
+                });
+                self.switch_clip(ClipId::IconLeap, 0.12, 0.0);
+                self.clip_t = 0.24;
+            }
+            IconPhase::Perch { .. } => {
+                let (to_x, to_y, _) = self.icon_entry_point(act.icon, IconTrick::Hop);
+                self.icon_action = Some(IconActionState {
+                    icon: act.icon,
+                    trick: act.trick,
+                    phase: IconPhase::HopDown {
+                        from_x: self.hq_x(self.ox),
+                        from_y: self.jq_y(self.oz),
+                        to_x,
+                        to_y,
+                        fast: fast_hop_down,
+                    },
+                });
+                self.switch_clip(ClipId::IconLeap, 0.12, 0.0);
+                self.clip_t = 0.0;
+            }
+            IconPhase::HopDown { .. } => {
+                // Let the current landing arc complete smoothly.
+            }
+            _ => {
+                self.icon_action = None;
+                self.icon_cooldown_until_ms = self.now_ms + 3500.0;
+                if matches!(self.clip, ClipId::IconLeap | ClipId::IconPawStretch) {
+                    self.switch_clip(ClipId::Idle, 0.16, 0.0);
+                    self.gait = ClipId::Idle;
+                    self.idle_t = 0.0;
+                }
+            }
+        }
+    }
+
     pub fn set_pet(&mut self, pet: PetId) {
+        self.icon_action = None;
         self.pet = pet;
         self.tired_sploot_direct = false;
         self.fetch_fatigue = 0.0;
@@ -853,6 +1141,7 @@ impl PetController {
         }
         self.ball_play_mode = on;
         if on {
+            self.icon_action = None;
             self.dash = None;
             self.swat = None;
             self.swat_q.clear();
@@ -1764,46 +2053,106 @@ impl PetController {
                     self.wake(j_dist > RUN_WAKE_PX || mp > 260.0);
                 } else if self.clip == ClipId::LieDown && self.clip_t >= 1.0 {
                     self.switch_clip(ClipId::Sleep, 0.05, 0.0);
-                } else if self.clip == ClipId::Sit && self.pet.is_dog() && self.fetch_phase == FetchPhase::Idle {
+                } else if self.clip == ClipId::Sit && self.pet.is_dog() && self.fetch_phase == FetchPhase::Idle && self.icon_action.is_none() {
                     if self.still_s > self.dog_next_idle_s {
-                        let next = self.pick_next_dog_idle();
-                        self.schedule_next_dog_idle();
-                        self.still_s = 0.0;
-                        match next {
-                            ClipId::ScratchBeg => {
-                                self.scratch_sfx_t = 0.0;
-                                self.switch_clip(ClipId::ScratchBeg, 0.22, 0.0);
+                        let dog_x = self.hq_x(self.ox);
+                        let dog_y = self.jq_y(self.oz);
+                        let near_icon = if self.icon_interact_enabled && !self.ball_play_mode && now > self.icon_cooldown_until_ms && now >= self.lazy_until_ms {
+                            self.desktop_icons
+                                .iter()
+                                .copied()
+                                .filter(|ic| (ic.center_x() - dog_x).hypot(ic.center_y() - dog_y) <= ICON_IDLE_RANGE_PX * self.scale)
+                                .min_by(|a, b| {
+                                    let da = (a.center_x() - dog_x).hypot(a.center_y() - dog_y);
+                                    let db = (b.center_x() - dog_x).hypot(b.center_y() - dog_y);
+                                    da.total_cmp(&db)
+                                })
+                        } else {
+                            None
+                        };
+                        if let Some(icon) = near_icon {
+                            if self.next_dog_rand01() < 0.50 {
+                                let trick = self.pick_next_icon_trick(icon);
+                                self.schedule_next_dog_idle();
+                                self.start_icon_action(icon, trick);
+                            } else {
+                                let next = self.pick_next_dog_idle();
+                                self.schedule_next_dog_idle();
+                                self.still_s = 0.0;
+                                match next {
+                                    ClipId::ScratchBeg => {
+                                        self.scratch_sfx_t = 0.0;
+                                        self.switch_clip(ClipId::ScratchBeg, 0.22, 0.0);
+                                    }
+                                    ClipId::EarScratch => {
+                                        self.ear_scratch_sfx_t = 0.0;
+                                        self.switch_clip(ClipId::EarScratch, 0.24, 0.0);
+                                    }
+                                    ClipId::HeadTilt => {
+                                        self.switch_clip(ClipId::HeadTilt, 0.24, 0.0);
+                                    }
+                                    ClipId::DogStretch => {
+                                        self.switch_clip(ClipId::DogStretch, 0.26, 0.0);
+                                    }
+                                    ClipId::PlayBow => {
+                                        self.peekaboo_dodges = 0;
+                                        self.peekaboo_t = 0.0;
+                                        self.peekaboo_target = None;
+                                        self.switch_clip(ClipId::PlayBow, 0.24, 0.0);
+                                    }
+                                    ClipId::BellyUp => {
+                                        self.belly_rub = 0.0;
+                                        self.belly_idle_s = 0.0;
+                                        self.switch_clip(ClipId::BellyUp, 0.30, 0.0);
+                                    }
+                                    ClipId::Sploot => {
+                                        self.switch_clip(ClipId::Sploot, 0.28, 0.0);
+                                    }
+                                    _ => {
+                                        self.switch_clip(ClipId::LieDown, 0.12, self.sit_at);
+                                    }
+                                }
                             }
-                            ClipId::EarScratch => {
-                                self.ear_scratch_sfx_t = 0.0;
-                                self.switch_clip(ClipId::EarScratch, 0.24, 0.0);
-                            }
-                            ClipId::HeadTilt => {
-                                self.switch_clip(ClipId::HeadTilt, 0.24, 0.0);
-                            }
-                            ClipId::DogStretch => {
-                                self.switch_clip(ClipId::DogStretch, 0.26, 0.0);
-                            }
-                            ClipId::PlayBow => {
-                                self.peekaboo_dodges = 0;
-                                self.peekaboo_t = 0.0;
-                                self.peekaboo_target = None;
-                                self.switch_clip(ClipId::PlayBow, 0.24, 0.0);
-                            }
-                            ClipId::BellyUp => {
-                                self.belly_rub = 0.0;
-                                self.belly_idle_s = 0.0;
-                                self.switch_clip(ClipId::BellyUp, 0.30, 0.0);
-                            }
-                            ClipId::Sploot => {
-                                self.switch_clip(ClipId::Sploot, 0.28, 0.0);
-                            }
-                            _ => {
-                                self.switch_clip(ClipId::LieDown, 0.12, self.sit_at);
+                        } else {
+                            let next = self.pick_next_dog_idle();
+                            self.schedule_next_dog_idle();
+                            self.still_s = 0.0;
+                            match next {
+                                ClipId::ScratchBeg => {
+                                    self.scratch_sfx_t = 0.0;
+                                    self.switch_clip(ClipId::ScratchBeg, 0.22, 0.0);
+                                }
+                                ClipId::EarScratch => {
+                                    self.ear_scratch_sfx_t = 0.0;
+                                    self.switch_clip(ClipId::EarScratch, 0.24, 0.0);
+                                }
+                                ClipId::HeadTilt => {
+                                    self.switch_clip(ClipId::HeadTilt, 0.24, 0.0);
+                                }
+                                ClipId::DogStretch => {
+                                    self.switch_clip(ClipId::DogStretch, 0.26, 0.0);
+                                }
+                                ClipId::PlayBow => {
+                                    self.peekaboo_dodges = 0;
+                                    self.peekaboo_t = 0.0;
+                                    self.peekaboo_target = None;
+                                    self.switch_clip(ClipId::PlayBow, 0.24, 0.0);
+                                }
+                                ClipId::BellyUp => {
+                                    self.belly_rub = 0.0;
+                                    self.belly_idle_s = 0.0;
+                                    self.switch_clip(ClipId::BellyUp, 0.30, 0.0);
+                                }
+                                ClipId::Sploot => {
+                                    self.switch_clip(ClipId::Sploot, 0.28, 0.0);
+                                }
+                                _ => {
+                                    self.switch_clip(ClipId::LieDown, 0.12, self.sit_at);
+                                }
                             }
                         }
                     }
-                } else if self.clip == ClipId::Sit && self.still_s > SLEEP_AFTER {
+                } else if self.clip == ClipId::Sit && self.still_s > SLEEP_AFTER && self.icon_action.is_none() {
                     if self.pet.is_dog() && self.dog_sploot_next {
                         self.dog_sploot_next = false;
                         self.switch_clip(ClipId::Sploot, 0.28, 0.0);
@@ -1996,6 +2345,10 @@ impl PetController {
                     self.intercept_leaped = false;
                 }
             }
+            ClipId::IconLeap | ClipId::IconPawStretch => {
+                // Driven cleanly by `self.icon_action` state machine below.
+                self.still_s = 0.0;
+            }
             ClipId::Loading => {
                 self.clip_t += t / dur;
             }
@@ -2029,6 +2382,37 @@ impl PetController {
             self.still_deadzone = 0.0;
             if j_dist > 0.0 {
                 self.turn_to = None;
+            }
+            if self.icon_action.is_some() {
+                self.cancel_icon_action(true);
+            }
+        }
+        // Hover-near-icon fast trigger
+        if self.icon_interact_enabled
+            && !self.ball_play_mode
+            && self.fetch_phase == FetchPhase::Idle
+            && self.icon_action.is_none()
+            && self.grab.is_none()
+            && self.swat.is_none()
+            && now >= self.lazy_until_ms
+            && now > self.icon_cooldown_until_ms
+            && self.still_s >= ICON_HOVER_TRIGGER_S
+            && !matches!(
+                self.clip,
+                ClipId::SpinFall | ClipId::Purr360 | ClipId::Roll | ClipId::BellyUp | ClipId::Pant | ClipId::Wake
+            )
+        {
+            let px = self.ptr_x;
+            let py = self.ptr_y;
+            let hovered = self.desktop_icons.iter().copied().find(|ic| {
+                px >= ic.left - ICON_HOVER_DIST_PX
+                    && px <= ic.right + ICON_HOVER_DIST_PX
+                    && py >= ic.top - ICON_HOVER_DIST_PX
+                    && py <= ic.bottom + ICON_HOVER_DIST_PX
+            });
+            if let Some(icon) = hovered {
+                let trick = self.pick_next_icon_trick(icon);
+                self.start_icon_action(icon, trick);
             }
         }
         if self.swat.is_some() || self.dash.is_some() {
@@ -2257,8 +2641,10 @@ impl PetController {
             }
         }
 
+        let icon_active = self.icon_action.is_some();
         let dog_stay_put = self.pet.is_dog()
             && !peeking_away
+            && !icon_active
             && ((self.ball_play_mode
                 && matches!(
                     self.fetch_phase,
@@ -2278,7 +2664,8 @@ impl PetController {
             && self.fetch_phase == FetchPhase::Idle
             && !self.mouse_holding_ball
             && !dog_stay_put
-            && !peeking_away;
+            && !peeking_away
+            && !icon_active;
         if calm_idle && self.turn_to.is_none() && self.still_s > FACE_AFTER {
             let cyaw = self.comfy_idle_yaw();
             if wrap_angle(cyaw - self.yaw).abs() > 0.25 {
@@ -2298,7 +2685,205 @@ impl PetController {
             self.target_yaw = self.yaw;
         }
 
-        if dog_stay_put && !matches!(self.clip, ClipId::SpinFall | ClipId::BellyUp | ClipId::Sploot | ClipId::Sleep | ClipId::LieDown | ClipId::ScratchBeg | ClipId::EarScratch | ClipId::HeadTilt | ClipId::DogStretch | ClipId::PlayBow | ClipId::MidAirCatch) {
+        if let Some(mut act) = self.icon_action.take() {
+            let mut keep_action = true;
+            match act.phase {
+                IconPhase::Approach { tx, ty, yaw, elapsed } => {
+                    let tx_l = self.pq(tx);
+                    let ty_l = self.oq(ty);
+                    let dx = tx_l - self.ox;
+                    let dz = ty_l - self.oz;
+                    let dist = dx.hypot(dz);
+                    let new_elapsed = elapsed + t;
+                    if dist <= 10.0 || new_elapsed > 3.2 {
+                        self.ox = tx_l;
+                        self.oz = ty_l;
+                        self.vel_x = 0.0;
+                        self.vel_z = 0.0;
+                        self.yaw_v = 0.0;
+                        self.yaw = yaw;
+                        self.target_yaw = yaw;
+                        match act.trick {
+                            IconTrick::Orbit => {
+                                let rx = (act.icon.width() * 0.5 + 36.0 * self.scale)
+                                    .clamp(58.0 * self.scale, 130.0 * self.scale);
+                                let ry = (act.icon.height() * 0.5 + 24.0 * self.scale)
+                                    .clamp(44.0 * self.scale, 96.0 * self.scale);
+                                let start_a = ((self.jq_y(self.oz) - act.icon.center_y()) / ry)
+                                    .atan2((self.hq_x(self.ox) - act.icon.center_x()) / rx);
+                                let dir = if self.next_dog_rand01() < 0.5 { 1.0 } else { -1.0 };
+                                act.phase = IconPhase::Orbit {
+                                    dir,
+                                    angle: start_a,
+                                    traveled: 0.0,
+                                    total_angle: 1.65 * 2.0 * PI,
+                                    rx,
+                                    ry,
+                                };
+                                self.gait = ClipId::Run;
+                                self.gait_t = 0.0;
+                            }
+                            IconTrick::Hop => {
+                                let (_, wt, _, _) = self.work_area;
+                                let from_x = self.hq_x(self.ox);
+                                let from_y = self.jq_y(self.oz);
+                                let to_x = act.icon.center_x();
+                                let to_y = act.icon.top_perch_y().max(wt + 46.0 * self.scale);
+                                act.phase = IconPhase::HopUp { from_x, from_y, to_x, to_y };
+                                self.switch_clip(ClipId::IconLeap, 0.12, 0.0);
+                                self.clip_t = 0.0;
+                            }
+                            IconTrick::PawStretch => {
+                                act.phase = IconPhase::PawStretch { yaw };
+                                self.switch_clip(ClipId::IconPawStretch, 0.20, 0.0);
+                                self.clip_t = 0.0;
+                            }
+                        }
+                    } else {
+                        let sp = 290.0;
+                        let step_d = (sp * t).min(dist);
+                        self.vel_x = (dx / dist) * (step_d / t);
+                        self.vel_z = (dz / dist) * (step_d / t);
+                        self.ox += self.vel_x * t;
+                        self.oz += self.vel_z * t;
+                        let want = dx.atan2(dz);
+                        let qa = wrap_angle(want - self.yaw);
+                        self.yaw = wrap_angle(self.yaw + qa.clamp(-12.0 * t, 12.0 * t));
+                        self.target_yaw = self.yaw;
+                        self.yaw_v = qa / t.max(1e-3);
+                        act.phase = IconPhase::Approach { tx, ty, yaw, elapsed: new_elapsed };
+                    }
+                }
+                IconPhase::Orbit { dir, angle, traveled, total_angle, rx, ry } => {
+                    let omega = 3.05; // ~1.65 laps in ~3.4s
+                    let d_ang = omega * t;
+                    let new_angle = angle + dir * d_ang;
+                    let new_traveled = traveled + d_ang;
+                    let (nx_raw, ny_raw) = (
+                        act.icon.center_x() + rx * new_angle.cos(),
+                        act.icon.center_y() + ry * new_angle.sin(),
+                    );
+                    let (nx, ny) = self.clamp_in_work_area(nx_raw, ny_raw, 36.0);
+                    let nx_l = self.pq(nx);
+                    let ny_l = self.oq(ny);
+                    self.vel_x = (nx_l - self.ox) / t;
+                    self.vel_z = (ny_l - self.oz) / t;
+                    self.ox = nx_l;
+                    self.oz = ny_l;
+                    if self.vel_x.hypot(self.vel_z) > 1.0 {
+                        let want = self.vel_x.atan2(self.vel_z);
+                        let qa = wrap_angle(want - self.yaw);
+                        self.yaw = wrap_angle(self.yaw + qa.clamp(-14.0 * t, 14.0 * t));
+                        self.target_yaw = self.yaw;
+                        self.yaw_v = qa / t.max(1e-3);
+                    }
+                    if new_traveled >= total_angle {
+                        keep_action = false;
+                        self.icon_cooldown_until_ms = now + ICON_COOLDOWN_MS;
+                        self.vel_x = 0.0;
+                        self.vel_z = 0.0;
+                        self.yaw_v = 0.0;
+                        self.gait = ClipId::Idle;
+                        self.switch_clip(ClipId::Sit, 0.24, 0.0);
+                        self.still_s = 0.0;
+                    } else {
+                        act.phase = IconPhase::Orbit {
+                            dir,
+                            angle: new_angle,
+                            traveled: new_traveled,
+                            total_angle,
+                            rx,
+                            ry,
+                        };
+                    }
+                }
+                IconPhase::HopUp { from_x, from_y, to_x, to_y } => {
+                    self.clip_t += t / ClipId::IconLeap.duration();
+                    let u = ss(0.24, 0.78, self.clip_t);
+                    self.ox = self.pq(mix(from_x, to_x, u));
+                    self.oz = self.oq(mix(from_y, to_y, u));
+                    self.vel_x = 0.0;
+                    self.vel_z = 0.0;
+                    self.yaw_v = 0.0;
+                    if self.clip_t >= 1.0 {
+                        self.ox = self.pq(to_x);
+                        self.oz = self.oq(to_y);
+                        let hold_s = mix(2.8, 3.8, self.next_dog_rand01());
+                        act.phase = IconPhase::Perch { elapsed: 0.0, hold_s, tilted: false };
+                        self.pending_meow = Some(0.0);
+                        let cyaw = self.comfy_idle_yaw();
+                        self.yaw = cyaw;
+                        self.target_yaw = cyaw;
+                        self.switch_clip(ClipId::Sit, 0.20, 0.0);
+                    }
+                }
+                IconPhase::Perch { elapsed, hold_s, tilted } => {
+                    self.clip_t += t / self.clip.duration();
+                    let new_e = elapsed + t;
+                    self.vel_x = 0.0;
+                    self.vel_z = 0.0;
+                    self.yaw_v = 0.0;
+                    let mut new_tilted = tilted;
+                    if !tilted && new_e >= 1.6 && self.pet.is_dog() {
+                        new_tilted = true;
+                        self.switch_clip(ClipId::HeadTilt, 0.24, 0.0);
+                    }
+                    if new_e >= hold_s {
+                        let (to_x, to_y, _) = self.icon_entry_point(act.icon, IconTrick::Hop);
+                        act.phase = IconPhase::HopDown {
+                            from_x: self.hq_x(self.ox),
+                            from_y: self.jq_y(self.oz),
+                            to_x,
+                            to_y,
+                            fast: false,
+                        };
+                        self.switch_clip(ClipId::IconLeap, 0.14, 0.0);
+                        self.clip_t = 0.0;
+                    } else {
+                        act.phase = IconPhase::Perch { elapsed: new_e, hold_s, tilted: new_tilted };
+                    }
+                }
+                IconPhase::HopDown { from_x, from_y, to_x, to_y, fast } => {
+                    let hd_dur = if fast { 0.45 } else { 0.62 };
+                    self.clip_t += t / hd_dur;
+                    let u = ss(0.20, 0.82, self.clip_t);
+                    self.ox = self.pq(mix(from_x, to_x, u));
+                    self.oz = self.oq(mix(from_y, to_y, u));
+                    self.vel_x = 0.0;
+                    self.vel_z = 0.0;
+                    self.yaw_v = 0.0;
+                    if self.clip_t >= 1.0 {
+                        self.ox = self.pq(to_x);
+                        self.oz = self.oq(to_y);
+                        keep_action = false;
+                        self.icon_cooldown_until_ms = now + ICON_COOLDOWN_MS;
+                        self.switch_clip(ClipId::Idle, 0.14, 0.0);
+                        self.gait = ClipId::Idle;
+                        self.idle_t = 0.0;
+                        self.still_s = 0.0;
+                    }
+                }
+                IconPhase::PawStretch { yaw } => {
+                    self.clip_t += t / ClipId::IconPawStretch.duration();
+                    self.yaw = yaw;
+                    self.target_yaw = yaw;
+                    self.vel_x = 0.0;
+                    self.vel_z = 0.0;
+                    self.yaw_v = 0.0;
+                    if self.clip_t >= 1.0 {
+                        keep_action = false;
+                        self.icon_cooldown_until_ms = now + ICON_COOLDOWN_MS;
+                        self.switch_clip(ClipId::Idle, 0.22, 0.0);
+                        self.gait = ClipId::Idle;
+                        self.idle_t = 0.0;
+                        self.still_s = 0.0;
+                    }
+                }
+            }
+            if keep_action {
+                self.icon_action = Some(act);
+            }
+        } else if dog_stay_put && !matches!(self.clip, ClipId::SpinFall | ClipId::BellyUp | ClipId::Sploot | ClipId::Sleep | ClipId::LieDown | ClipId::ScratchBeg | ClipId::EarScratch | ClipId::HeadTilt | ClipId::DogStretch | ClipId::PlayBow | ClipId::MidAirCatch) {
             let dog_x = self.hq_x(self.ox);
             let dog_y = self.jq_y(self.oz);
             let ball_dist = (self.ball_pos.0 - dog_x).hypot(self.ball_pos.1 - dog_y);
@@ -3695,5 +4280,134 @@ mod tests {
         assert!(dropped, "Schnauzer should return the ball and drop it at cursor");
         assert_eq!(ctrl.fetch_count, 1);
         assert!(!ctrl.is_ball_in_mouth());
+    }
+
+    #[test]
+    fn icon_orbit_circles_target_icon_and_finishes() {
+        let mut ctrl = PetController::new(400.0, 400.0, 1.0);
+        ctrl.set_pet(PetId::Schnauzer);
+        ctrl.set_work_area(0.0, 0.0, 1920.0, 1040.0);
+        let icon = IconRect { left: 420.0, top: 360.0, right: 532.0, bottom: 463.0 };
+        ctrl.set_desktop_icons(vec![icon]);
+        ctrl.start_icon_action(icon, IconTrick::Orbit);
+
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        let mut finished = false;
+        for _ in 0..420 {
+            let f = ctrl.step(0.016, false);
+            if matches!(ctrl.icon_action.map(|a| a.phase), Some(IconPhase::Orbit { .. })) {
+                min_x = min_x.min(f.x);
+                max_x = max_x.max(f.x);
+                min_y = min_y.min(f.y);
+                max_y = max_y.max(f.y);
+            }
+            if ctrl.icon_action.is_none() {
+                finished = true;
+                break;
+            }
+        }
+        assert!(finished, "orbit should complete naturally");
+        assert!(min_x < icon.center_x() - 40.0 && max_x > icon.center_x() + 40.0, "should sweep left & right of icon");
+        assert!(min_y < icon.center_y() - 25.0 && max_y > icon.center_y() + 25.0, "should sweep above & below icon");
+    }
+
+    #[test]
+    fn icon_hop_leaps_onto_top_perches_and_hops_down_on_move() {
+        let mut ctrl = PetController::new(400.0, 500.0, 1.0);
+        ctrl.set_pet(PetId::Schnauzer);
+        ctrl.set_work_area(0.0, 0.0, 1920.0, 1040.0);
+        let icon = IconRect { left: 420.0, top: 360.0, right: 532.0, bottom: 463.0 };
+        ctrl.set_desktop_icons(vec![icon]);
+        ctrl.start_icon_action(icon, IconTrick::Hop);
+
+        let mut perched = false;
+        let mut perch_y = 0.0;
+        for _ in 0..200 {
+            let f = ctrl.step(0.016, false);
+            if matches!(ctrl.icon_action.map(|a| a.phase), Some(IconPhase::Perch { .. })) {
+                perched = true;
+                perch_y = f.y;
+                break;
+            }
+        }
+        assert!(perched, "should leap up and perch on top of icon");
+        assert!((perch_y - icon.top_perch_y()).abs() < 20.0, "perch_y={perch_y} expected near {}", icon.top_perch_y());
+
+        // Move mouse far away to interrupt perch -> should hop down smoothly, never teleport off.
+        ctrl.pointer_move(900.0, 700.0, ctrl.now_ms + 16.0);
+        let _ = ctrl.step(0.016, false);
+        assert!(
+            matches!(ctrl.icon_action.map(|a| a.phase), Some(IconPhase::HopDown { fast: true, .. })),
+            "moving mouse during perch should trigger fast HopDown"
+        );
+        let mut finished = false;
+        for _ in 0..80 {
+            let _ = ctrl.step(0.016, false);
+            if ctrl.icon_action.is_none() {
+                finished = true;
+                break;
+            }
+        }
+        assert!(finished, "HopDown should finish cleanly");
+    }
+
+    #[test]
+    fn icon_paw_stretch_picks_open_side_and_raises_front_paws() {
+        let mut ctrl = PetController::new(40.0, 420.0, 1.0);
+        ctrl.set_pet(PetId::Schnauzer);
+        ctrl.set_work_area(0.0, 0.0, 1920.0, 1040.0);
+        // Left-edge desktop icon: must approach from RIGHT side facing LEFT (yaw < 0).
+        let icon = IconRect { left: 0.0, top: 320.0, right: 112.0, bottom: 423.0 };
+        ctrl.set_desktop_icons(vec![icon]);
+        ctrl.start_icon_action(icon, IconTrick::PawStretch);
+
+        let mut max_fl_y = 0.0f32;
+        let mut stretch_x = 0.0f32;
+        let mut stretch_yaw = 0.0f32;
+        let mut saw_stretch = false;
+        let mut finished = false;
+        for _ in 0..320 {
+            let f = ctrl.step(0.016, false);
+            if matches!(ctrl.icon_action.map(|a| a.phase), Some(IconPhase::PawStretch { .. })) {
+                saw_stretch = true;
+                stretch_x = f.x;
+                stretch_yaw = f.yaw;
+                max_fl_y = max_fl_y.max(f.pose.leg_fl.y);
+            }
+            if ctrl.icon_action.is_none() {
+                finished = true;
+                break;
+            }
+        }
+        assert!(saw_stretch && finished, "PawStretch should run and finish cleanly");
+        assert!(stretch_x > icon.right, "left-edge icon should stretch from right side (x={stretch_x})");
+        assert!(stretch_yaw < -0.5, "should face left toward icon (yaw={stretch_yaw})");
+        assert!(max_fl_y > 22.0, "front paws must stay elevated (max_fl_y={max_fl_y})");
+    }
+
+    #[test]
+    fn icon_disappearing_mid_action_cancels_cleanly() {
+        let mut ctrl = PetController::new(400.0, 500.0, 1.0);
+        ctrl.set_pet(PetId::Schnauzer);
+        ctrl.set_work_area(0.0, 0.0, 1920.0, 1040.0);
+        let icon = IconRect { left: 420.0, top: 360.0, right: 532.0, bottom: 463.0 };
+        ctrl.set_desktop_icons(vec![icon]);
+        ctrl.start_icon_action(icon, IconTrick::Hop);
+        for _ in 0..200 {
+            let _ = ctrl.step(0.016, false);
+            if matches!(ctrl.icon_action.map(|a| a.phase), Some(IconPhase::Perch { .. })) {
+                break;
+            }
+        }
+        // Simulate a window covering the icon.
+        ctrl.set_desktop_icons(Vec::new());
+        assert!(matches!(ctrl.icon_action.map(|a| a.phase), Some(IconPhase::HopDown { .. })));
+        for _ in 0..80 {
+            let _ = ctrl.step(0.016, false);
+        }
+        assert!(ctrl.icon_action.is_none());
     }
 }

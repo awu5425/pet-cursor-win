@@ -480,6 +480,8 @@ pub enum ClipId {
     DogStretch,
     PlayBow,
     MidAirCatch,
+    IconLeap,
+    IconPawStretch,
 }
 
 pub const ROOT_YAW_CH: usize = 3;
@@ -513,6 +515,8 @@ impl ClipId {
             ClipId::DogStretch,
             ClipId::PlayBow,
             ClipId::MidAirCatch,
+            ClipId::IconLeap,
+            ClipId::IconPawStretch,
         ]
     }
 }
@@ -545,6 +549,8 @@ impl ClipId {
             ClipId::DogStretch => 3.0,
             ClipId::PlayBow => 1.8,
             ClipId::MidAirCatch => 0.72,
+            ClipId::IconLeap => 0.72,
+            ClipId::IconPawStretch => 2.80,
         }
     }
 
@@ -1235,6 +1241,20 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tail.side = 78.0 * DEG * sin_t(6.0 * q);
             p.tongue = 0.45;
         }
+        ClipId::IconLeap => {
+            p.ear_l.pitch += 14.0 * DEG;
+            p.ear_r.pitch += 14.0 * DEG;
+            p.tail.lift = 82.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+            p.tail.side = 46.0 * DEG * sin_t(3.0 * q);
+        }
+        ClipId::IconPawStretch => {
+            p.ear_l.pitch += 10.0 * DEG;
+            p.ear_r.pitch += 10.0 * DEG;
+            p.tail.lift = 78.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+            p.tail.side = 48.0 * DEG * sin_t(4.0 * q);
+        }
         _ => {}
     }
     // Proud upright terrier head carriage & compact square "墩墩" stance.
@@ -1798,6 +1818,129 @@ pub fn sample_clip(clip: ClipId, raw_t: f32, heading_yaw: f32) -> PetPose {
             p.mouth_open = 0.42 * ss(0.12, 0.34, q) * (1.0 - ss(0.45, 0.62, q));
             p.shadow_scale = 1.0 - 0.22 * leap;
             p.shadow_alpha = 1.0 - 0.35 * leap;
+            p
+        }
+        ClipId::IconLeap => {
+            let mut p = stand_base();
+            let crouch = win(q, 0.0, 0.26, 0.12);
+            let air_u = clamp01((q - 0.24) / 0.54);
+            let air = if (0.24..=0.78).contains(&q) {
+                (PI * air_u).sin()
+            } else {
+                0.0
+            };
+            let land = win(q, 0.78, 0.98, 0.10) * (1.0 - ss(0.86, 1.0, q));
+            let squash = (crouch * 0.9 + land * 0.65).min(1.0);
+            p.root.y = 34.0 * air - 3.5 * squash;
+            p.pelvis = TorsoPose {
+                x: 0.0,
+                y: 26.0 - 5.0 * squash + 4.0 * air,
+                z: -16.5 - 3.0 * air,
+                roll: 0.0,
+            };
+            p.chest = TorsoPose {
+                x: 0.0,
+                y: 29.5 - 6.0 * squash + 9.0 * air,
+                z: 14.0 + 3.0 * air,
+                roll: 0.0,
+            };
+            p.head = HeadPose {
+                x: 0.0,
+                y: 53.0 - 6.0 * squash + 10.0 * air,
+                z: 23.0 + 3.5 * air,
+                yaw: 0.0,
+                pitch: mix(0.0, -16.0 * DEG, air) - 10.0 * DEG * crouch,
+                roll: 0.0,
+            };
+            p.leg_fl = LegPose {
+                x: 10.5,
+                y: mix(0.0, 14.0, air),
+                z: mix(17.0, 31.0, air) - 3.0 * crouch,
+                curl: 0.35 * air,
+            };
+            p.leg_fr = LegPose {
+                x: -10.5,
+                y: mix(0.0, 14.0, air),
+                z: mix(17.0, 31.0, air) - 3.0 * crouch,
+                curl: 0.35 * air,
+            };
+            p.leg_bl = LegPose {
+                x: 10.5,
+                y: mix(0.0, 6.0, air),
+                z: mix(-17.0, -29.0, air),
+                curl: 0.25 * air,
+            };
+            p.leg_br = LegPose {
+                x: -10.5,
+                y: mix(0.0, 6.0, air),
+                z: mix(-17.0, -29.0, air),
+                curl: 0.25 * air,
+            };
+            p.ear_l = EarPose { pitch: 16.0 * DEG * air, splay: 10.0 * DEG * air };
+            p.ear_r = EarPose { pitch: 16.0 * DEG * air, splay: 10.0 * DEG * air };
+            p.tail.lift = mix(56.0 * DEG, 84.0 * DEG, air);
+            p.tail.curl_up = 12.0 * DEG;
+            p.eyes.open = 1.12;
+            p.eyes.happy = 0.35 * air;
+            p.shadow_scale = 1.0 - 0.30 * air;
+            p.shadow_alpha = 1.0 - 0.45 * air;
+            p
+        }
+        ClipId::IconPawStretch => {
+            let mut p = stand_base();
+            let w = win(q, 0.14, 0.80, 0.16);
+            p.pelvis = TorsoPose {
+                x: 0.0,
+                y: mix(28.0, 24.5, w),
+                z: mix(-16.5, -18.5, w),
+                roll: 0.0,
+            };
+            p.chest = TorsoPose {
+                x: 0.0,
+                y: mix(29.5, 35.5, w),
+                z: mix(14.0, 18.0, w),
+                roll: 0.0,
+            };
+            p.head = HeadPose {
+                x: 0.0,
+                y: mix(53.0, 54.0, w),
+                z: mix(23.0, 26.5, w),
+                yaw: 0.0,
+                pitch: -10.0 * DEG * w,
+                roll: 4.0 * DEG * sin_t(2.0 * q) * w,
+            };
+            p.leg_fl = LegPose {
+                x: 11.5,
+                y: mix(0.0, 25.5, w),
+                z: mix(17.0, 45.5, w),
+                curl: 0.0,
+            };
+            p.leg_fr = LegPose {
+                x: -11.5,
+                y: mix(0.0, 25.5, w),
+                z: mix(17.0, 45.5, w),
+                curl: 0.0,
+            };
+            p.leg_bl = LegPose {
+                x: 11.5,
+                y: 0.0,
+                z: mix(-17.0, -16.0, w),
+                curl: 0.0,
+            };
+            p.leg_br = LegPose {
+                x: -11.5,
+                y: 0.0,
+                z: mix(-17.0, -16.0, w),
+                curl: 0.0,
+            };
+            p.ear_l = EarPose { pitch: 12.0 * DEG * w, splay: 6.0 * DEG * w };
+            p.ear_r = EarPose { pitch: 12.0 * DEG * w, splay: 6.0 * DEG * w };
+            p.tail.lift = mix(50.0 * DEG, 78.0 * DEG, w);
+            p.tail.curl_up = 12.0 * DEG;
+            p.tail.side = 48.0 * DEG * sin_t(4.0 * q) * w;
+            p.eyes.open = mix(1.0, 0.24, w);
+            p.eyes.happy = 0.72 * w;
+            p.tongue = 0.34 * bump(q, 0.50, 0.22);
             p
         }
     }

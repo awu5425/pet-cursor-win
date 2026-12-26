@@ -1,6 +1,6 @@
 ﻿; Pet Cursor for Windows - Inno Setup 6 Script
 #define MyAppName "Pet Cursor"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "awu5425"
 #define MyAppURL "https://github.com/awu5425/pet-cursor-win"
 #define MyAppExeName "cat-cursor.exe"
@@ -39,8 +39,6 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Pet Cursor (雪纳瑞)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--pet schnauzer"
-Name: "{group}\Pet Cursor (黑猫)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--pet black"
-Name: "{group}\Pet Cursor (橘猫)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--pet orange"
 Name: "{group}\恢复原始鼠标 (Restore Cursor)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore"
 Name: "{group}\卸载 {#MyAppName} (Uninstall)"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--pet schnauzer"; Tasks: desktopicon

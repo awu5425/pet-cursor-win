@@ -643,7 +643,7 @@ impl PetController {
             clip: ClipId::Idle,
             clip_t: 0.0,
             clip_full: false,
-            pet: PetId::BlackCat,
+            pet: PetId::Schnauzer,
             ball_play_mode: false,
             dog_sploot_next: true,
             dog_rng: 0x51F1_5EED,
@@ -3034,6 +3034,8 @@ mod tests {
     #[test]
     fn idle_progresses_to_sit_sleep_and_wakes_on_move() {
         let mut ctrl = PetController::new(400.0, 400.0, 1.16);
+        ctrl.forced_next_idle = Some(ClipId::LieDown);
+        ctrl.dog_next_idle_s = 2.2;
         for _ in 0..95 {
             ctrl.step(0.02, false);
         }
@@ -3065,7 +3067,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_from_schnauzer_sploot_back_to_black_cat_resets_cleanly() {
+    fn schnauzer_sploot_wakes_cleanly_on_move() {
         let mut ctrl = PetController::new(400.0, 400.0, 1.16);
         ctrl.set_pet(PetId::Schnauzer);
         ctrl.forced_next_idle = Some(ClipId::Sploot);
@@ -3074,9 +3076,9 @@ mod tests {
             ctrl.step(0.02, false);
         }
         assert_eq!(ctrl.clip, ClipId::Sploot);
-        ctrl.set_pet(PetId::BlackCat);
-        assert_eq!(ctrl.clip, ClipId::Sleep);
+        ctrl.handle_event(MouseEvent::Move(520, 440));
         let mut last = ctrl.step(0.02, false);
+        assert!(matches!(ctrl.clip, ClipId::Wake | ClipId::Idle));
         for _ in 0..60 {
             last = ctrl.step(0.02, false);
         }
@@ -3537,7 +3539,7 @@ mod tests {
 
     #[test]
     fn idle_never_shows_forehead_spinner_even_when_system_busy() {
-        for pet in [PetId::BlackCat, PetId::Schnauzer] {
+        for pet in [PetId::Schnauzer] {
             let mut ctrl = PetController::new(400.0, 400.0, 1.16);
             ctrl.set_pet(pet);
             for _ in 0..150 {
@@ -3550,7 +3552,7 @@ mod tests {
 
     #[test]
     fn circle_gesture_triggers_purr360_and_fast_circle_triggers_spin_fall_for_both_pets() {
-        for pet in [PetId::BlackCat, PetId::Schnauzer] {
+        for pet in [PetId::Schnauzer] {
             // Smooth 1.25-turn circle -> Purr360
             let mut ctrl = PetController::new(400.0, 400.0, 1.16);
             ctrl.set_pet(pet);

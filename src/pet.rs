@@ -1,130 +1,32 @@
 /// Built-in animal presets with exact rig proportions and colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetId {
-    BlackCat,
-    OrangeCat,
     Schnauzer,
 }
 
 impl PetId {
     pub const fn all() -> &'static [PetId] {
-        &[PetId::BlackCat, PetId::OrangeCat, PetId::Schnauzer]
+        &[PetId::Schnauzer]
     }
 
     pub const fn is_dog(self) -> bool {
-        matches!(self, PetId::Schnauzer)
+        true
     }
 
     pub const fn label(self) -> &'static str {
         match self {
-            PetId::BlackCat => "黑猫",
-            PetId::OrangeCat => "橘猫",
             PetId::Schnauzer => "雪纳瑞（灰白）",
         }
     }
 
     pub const fn slug(self) -> &'static str {
         match self {
-            PetId::BlackCat => "black_cat",
-            PetId::OrangeCat => "orange_cat",
             PetId::Schnauzer => "schnauzer",
         }
     }
 
     pub const fn profile(self) -> PetProfile {
         match self {
-            PetId::BlackCat => PetProfile {
-                fur: [5, 5, 5],
-                sticker: [246, 246, 243],
-                rim: [65, 65, 65],
-                eye: [234, 183, 60],
-                lid: [234, 183, 60],
-                pupil: None,
-                spin: [[255, 255, 255], [62, 62, 62]],
-                stripe: None,
-                mouth: [163, 42, 56],
-                word: "MEOW",
-                head_scale: 0.8,
-                head_pull: 0.85,
-                skull: [26.0, 20.0, 21.5],
-                thigh: 11.5,
-                shin: 11.0,
-                upper: 10.5,
-                fore: 10.5,
-                tail_n: 12,
-                tail_len: 52.0,
-                tail_r0: 4.5,
-                tail_r1: 1.7,
-                outline: 3.1,
-                ear_melt: 2.0,
-                eye_az: 0.485,
-                eye_el: 0.12,
-                eye_r: 5.6,
-                eye_w: 1.5,
-                spin_el: 0.99,
-                spin_r: 7.4,
-                spoke_l: 5.4,
-                spoke_w: 3.5,
-                body_pelvis: [14.8, 19.0],
-                body_mid: [14.4, 19.0],
-                body_chest: [14.6, 16.4],
-                body_neck: [10.6, 12.6],
-                leg_front: [7.4, 6.4],
-                leg_back: [[8.6, 12.0], [7.2, 9.5]],
-                paw: 5.1,
-                foot: [4.5, 7.0, 5.2],
-                furnish: None,
-                folded_ears: false,
-                muzzle: 0.0,
-                tail_pom_r: 0.0,
-                ink: None,
-            },
-            PetId::OrangeCat => PetProfile {
-                fur: [238, 142, 53],
-                sticker: [246, 246, 243],
-                rim: [180, 82, 15],
-                eye: [255, 243, 214],
-                lid: [74, 31, 6],
-                pupil: Some([29, 13, 4]),
-                spin: [[255, 255, 255], [190, 92, 20]],
-                stripe: Some([197, 95, 20]),
-                mouth: [107, 20, 32],
-                word: "MEOW",
-                head_scale: 0.8,
-                head_pull: 0.85,
-                skull: [26.0, 20.0, 21.5],
-                thigh: 11.5,
-                shin: 11.0,
-                upper: 10.5,
-                fore: 10.5,
-                tail_n: 12,
-                tail_len: 52.0,
-                tail_r0: 4.5,
-                tail_r1: 1.7,
-                outline: 3.1,
-                ear_melt: 2.0,
-                eye_az: 0.485,
-                eye_el: 0.12,
-                eye_r: 5.6,
-                eye_w: 1.5,
-                spin_el: 0.99,
-                spin_r: 7.4,
-                spoke_l: 5.4,
-                spoke_w: 3.5,
-                body_pelvis: [14.8, 19.0],
-                body_mid: [14.4, 19.0],
-                body_chest: [14.6, 16.4],
-                body_neck: [10.6, 12.6],
-                leg_front: [7.4, 6.4],
-                leg_back: [[8.6, 12.0], [7.2, 9.5]],
-                paw: 5.1,
-                foot: [4.5, 7.0, 5.2],
-                furnish: None,
-                folded_ears: false,
-                muzzle: 0.0,
-                tail_pom_r: 0.0,
-                ink: None,
-            },
             PetId::Schnauzer => PetProfile {
                 fur: [96, 99, 106],
                 sticker: [246, 246, 243],

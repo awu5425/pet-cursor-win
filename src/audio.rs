@@ -23,34 +23,22 @@ const SLEEP_LOOP_LIMIT_S: f32 = 14.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
 pub enum SfxId {
-    Meow1 = 0,
-    Meow2 = 1,
-    Meow3 = 2,
-    Meow4 = 3,
-    Mew1 = 4,
-    Mew2 = 5,
-    Pat = 6,
-    Pats = 7,
-    Rub = 8,
-    Drop = 9,
-    Fall = 10,
-    Roll = 11,
-    Purr = 12,
-    Sleep = 13,
-    Bark1 = 14,
-    Bark2 = 15,
-    Yip1 = 16,
+    Pat = 0,
+    Pats = 1,
+    Rub = 2,
+    Drop = 3,
+    Fall = 4,
+    Roll = 5,
+    Purr = 6,
+    Sleep = 7,
+    Bark1 = 8,
+    Bark2 = 9,
+    Yip1 = 10,
 }
 
-const SFX_COUNT: usize = 17;
+const SFX_COUNT: usize = 11;
 
 const WAV_BYTES: [&[u8]; SFX_COUNT] = [
-    include_bytes!("../assets/sfx/meow1.wav"),
-    include_bytes!("../assets/sfx/meow2.wav"),
-    include_bytes!("../assets/sfx/meow3.wav"),
-    include_bytes!("../assets/sfx/meow4.wav"),
-    include_bytes!("../assets/sfx/mew1.wav"),
-    include_bytes!("../assets/sfx/mew2.wav"),
     include_bytes!("../assets/sfx/pat.wav"),
     include_bytes!("../assets/sfx/pats.wav"),
     include_bytes!("../assets/sfx/rub.wav"),
@@ -301,12 +289,8 @@ impl AudioEngine {
     }
 
     #[inline]
-    fn coat_rate(pet: PetId) -> f32 {
-        match pet {
-            PetId::BlackCat => 1.06,
-            PetId::OrangeCat => 0.88,
-            PetId::Schnauzer => 0.96,
-        }
+    fn coat_rate(_pet: PetId) -> f32 {
+        0.96
     }
 
     pub fn set_enabled(&self, enabled: bool) {
@@ -379,7 +363,7 @@ impl AudioEngine {
         }
     }
 
-    pub fn play_meow(&self, pet: PetId, loud: f32) {
+    pub fn play_meow(&self, _pet: PetId, loud: f32) {
         if let Ok(mut st) = self.state.lock() {
             if !st.enabled {
                 return;
@@ -391,27 +375,13 @@ impl AudioEngine {
             }
             st.last_meow_at = Some(now);
             let jitter = st.rand_unit() * 0.1;
-            if pet.is_dog() {
-                let (id, gain) = if loud > 0.5 {
-                    st.meow_idx = (st.meow_idx + 1) % 2;
-                    ([SfxId::Bark1, SfxId::Bark2][st.meow_idx], 0.92)
-                } else {
-                    (SfxId::Yip1, 0.72)
-                };
-                let rate = (1.0 + jitter * 0.8).clamp(0.85, 1.18);
-                st.push_shot(OneShot { id, pos: 0.0, rate, gain });
-                return;
-            }
-            let id = if loud > 0.5 {
-                let step = 1 + ((st.rand_unit() + 0.5) * 2.0).floor() as usize;
-                st.meow_idx = (st.meow_idx + step.min(2)) % 4;
-                [SfxId::Meow1, SfxId::Meow2, SfxId::Meow3, SfxId::Meow4][st.meow_idx]
+            let (id, gain) = if loud > 0.5 {
+                st.meow_idx = (st.meow_idx + 1) % 2;
+                ([SfxId::Bark1, SfxId::Bark2][st.meow_idx], 0.92)
             } else {
-                let pick = if st.rand_unit() >= 0.0 { 1 } else { 0 };
-                [SfxId::Mew1, SfxId::Mew2][pick]
+                (SfxId::Yip1, 0.72)
             };
-            let rate = (Self::coat_rate(pet) * (1.0 + jitter)).clamp(0.5, 2.0);
-            let gain = if loud > 0.5 { 0.95 } else { 0.72 };
+            let rate = (1.0 + jitter * 0.8).clamp(0.85, 1.18);
             st.push_shot(OneShot { id, pos: 0.0, rate, gain });
         }
     }
@@ -691,7 +661,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_17_embedded_wav_clips_decode_non_empty() {
+    fn all_11_embedded_wav_clips_decode_non_empty() {
         for (i, bytes) in WAV_BYTES.iter().enumerate() {
             let pcm = parse_wav_pcm16(bytes).expect("valid wav");
             assert!(pcm.len() > 500, "clip {i} too short: {}", pcm.len());

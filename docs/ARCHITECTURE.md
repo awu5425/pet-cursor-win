@@ -1,6 +1,6 @@
 # 架构说明
 
-本项目采用 **双分层窗口 + 全局鼠标/音量键钩子 + 灰色小圆点系统指针 + WinMM 三缓冲混音线程**，支持 **黑猫 / 橘猫 / 椒盐灰雪纳瑞** 三种 3D 贴纸形象与三种玩具（毛线球 / 网球 / 洞洞球），仅依赖两个 crate：
+本项目采用 **双分层窗口 + 全局鼠标/音量键钩子 + 灰色小圆点系统指针 + WinMM 三缓冲混音线程**，聚焦 **椒盐灰雪纳瑞** 3D 贴纸形象与洞洞球 / 网球玩法，仅依赖两个 crate：
 - `tiny-skia`：CPU 抗锯齿矢量绘制（及预览/QA PNG 导出），单帧约 `1.6 ms`。
 - `windows-sys`：轻量 Win32 FFI（分层窗口、系统光标、托盘、全局热键、低级鼠标/键盘钩子、WinMM 音频）。
 
@@ -34,7 +34,7 @@ WH_MOUSE_LL (Down/Move/Up) + WH_KEYBOARD_LL (hook.rs)
   - 单趟疲劳值 = `0.090 + min(dist_px * 0.000145, 0.28) + (起跳 ? 0.020 : 0)`，在 `step_fetch_run` 中按实际逻辑距离累加，未疲惫且 `Idle` 时每秒自然恢复 `0.012`。
   - 累计满 `1.0` 进入 `FetchPhase::Pant`（`16s`）：奇数轮先坐喘 `5.5s` 再趴平（`Sploot`）吐舌喘气 `10.5s`，偶数轮直接趴平喘气 `16s`；期间不因鼠标移动打断，`fx.zzz = 0.0`。
 - **音频（`src/audio.rs`）**：
-  - 内嵌 **17 条** 22.05kHz mono PCM16 WAV（含猫叫 `meow1..4`、柔和 `mew1..2`、狗叫 `bark1..2` / `yip1` 与互动/喘气/环境音）。
+  - 内嵌 **11 条** 22.05kHz mono PCM16 WAV（含合成狗叫 `bark1..2` / `yip1` 与互动/喘气/环境音；已移除猫叫音频）。
   - `audio_thread_main` 以 `in_flight: [bool; 3]` 跟踪缓冲归还状态，`shots` 队列上限 `MAX_SHOTS = 16`；`--test-sound` 实测写入并等待 `WHDR_DONE`。
   - `VolumeUp` 触发大声叫，`VolumeDown` / `VolumeMute` 触发轻柔短叫（不拦截系统音量）。
 
@@ -45,7 +45,7 @@ WH_MOUSE_LL (Down/Move/Up) + WH_KEYBOARD_LL (hook.rs)
 3. **2D 凸包胶囊 SDF + `smin` + 盒滤波 + Marching Squares**：
    - 各部位独立生成 SDF 后柔和融合，单独保留耳尖锐度。
    - `d = +3.1` 绘制统一白边贴纸 `#F6F6F3`，雪纳瑞额外绘制柔和动漫描边。
-   - `d = 0.0` 绘制毛色填充；橘猫使用 `tiny_skia::Mask` 裁剪 3D 条纹，雪纳瑞在 `draw_schnauzer_coat` 中绘制椒盐灰渐变毛层、雪白胡须眉毛与厚实墩墩腿毛。
+   - `d = 0.0` 绘制毛色填充；雪纳瑞在 `draw_schnauzer_coat` 中绘制椒盐灰渐变毛层、雪白胡须眉毛与厚实墩墩腿毛。
    - **分层遮挡与零闪烁**：雪纳瑞后排腿（`!rolled && !in_front`）启用 `vis_leg` 同时检测 `PART_BODY | PART_SKULL | PART_EAR_L | PART_EAR_R`，消除 `0°` `Sploot` 后腿穿进耳朵；翻滚态（`BellyUp` / `SpinFall`）与前排抬爪保持 `vis_body` 配合 `head_depth` 分层排序，避免灰块闪烁与透明爪。
 4. **3D 头骨贴花（`draw_face`）**：按头骨椭球面与深度遮挡测试绘制眼睛（含细长睫毛/半睁笑眼/螺旋晕眼）、张嘴/侧面汪叫嘴与粉红舌头。
 5. **深度感知内部高光轮廓（`draw_rim`）**：比较各部位深度差，经形态学膨胀/腐蚀平滑后填充内轮廓高光。

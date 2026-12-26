@@ -58,12 +58,6 @@ fn main() {
             }
             println!("wrote {}", out.display());
         }
-        let yarn_out = dir.join("yarn_preview.png");
-        if let Err(e) = yarn::render_yarn_preview(&yarn_out) {
-            eprintln!("snapshot error for yarn: {e}");
-            std::process::exit(1);
-        }
-        println!("wrote {}", yarn_out.display());
         let tennis_out = dir.join("tennis_ball_preview.png");
         if let Err(e) = yarn::render_tennis_preview(&tennis_out) {
             eprintln!("snapshot error for tennis ball: {e}");
@@ -111,16 +105,7 @@ fn main() {
         return;
     }
 
-    let initial_pet = args
-        .iter()
-        .position(|a| a == "--pet")
-        .and_then(|i| args.get(i + 1))
-        .map(|s| match s.as_str() {
-            "schnauzer" | "dog" => PetId::Schnauzer,
-            "orange" => PetId::OrangeCat,
-            _ => PetId::BlackCat,
-        })
-        .unwrap_or(PetId::BlackCat);
+    let initial_pet = PetId::Schnauzer;
 
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

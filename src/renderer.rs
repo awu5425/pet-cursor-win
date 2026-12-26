@@ -3545,33 +3545,29 @@ pub fn render_schnauzer_video_frames(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pose::sample_clip;
 
     #[test]
     fn render_produces_sticker_fur_eye_and_rim_pixels() {
         let mut r = RigRenderer::new();
         let mut pm = Pixmap::new(320, 320).unwrap();
-        let mut pose = sample_clip(ClipId::Idle, 0.0, -45.0 * DEG);
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Idle, 0.0, -45.0 * DEG);
         pose.root.yaw += -45.0 * DEG;
-        r.render_frame(&mut pm, &pose, PetId::BlackCat, 160.0, 224.0, 1.16, false);
-        let (mut white, mut dark, mut amber, mut rim) = (0usize, 0usize, 0usize, 0usize);
+        r.render_frame(&mut pm, &pose, PetId::Schnauzer, 160.0, 224.0, 1.16, false);
+        let (mut white, mut grey, mut dark) = (0usize, 0usize, 0usize);
         for px in pm.data().chunks_exact(4) {
             if px[3] > 200 {
                 if px[0] > 235 && px[1] > 235 && px[2] > 230 {
                     white += 1;
-                } else if px[0] < 20 && px[1] < 20 && px[2] < 20 {
+                } else if px[0] < 50 && px[1] < 50 && px[2] < 55 {
                     dark += 1;
-                } else if px[0] > 180 && px[1] > 140 && px[2] < 90 {
-                    amber += 1;
-                } else if (45..=90).contains(&px[0]) && (45..=90).contains(&px[1]) && (45..=90).contains(&px[2]) {
-                    rim += 1;
+                } else if (60..=210).contains(&px[0]) && (60..=210).contains(&px[1]) && (65..=215).contains(&px[2]) {
+                    grey += 1;
                 }
             }
         }
         assert!(white > 300, "white={white}");
-        assert!(dark > 1000, "dark={dark}");
-        assert!(amber > 15, "amber={amber}");
-        assert!(rim > 15, "rim={rim}");
+        assert!(grey > 800, "grey={grey}");
+        assert!(dark > 50, "dark={dark}");
     }
 
     #[test]

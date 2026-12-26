@@ -61,8 +61,6 @@ const HOTKEY_BALL_MODE: i32 = 3; // Ctrl+Alt+B
 const CMD_TOGGLE_ENABLED: usize = 1001;
 const CMD_MODE_DOT: usize = 1002;
 const CMD_MODE_SYSTEM: usize = 1003;
-const CMD_PET_BLACK: usize = 1004;
-const CMD_PET_ORANGE: usize = 1005;
 const CMD_SIZE_SM: usize = 1006;
 const CMD_SIZE_MD: usize = 1007;
 const CMD_SIZE_LG: usize = 1008;
@@ -308,18 +306,6 @@ fn show_tray_menu(ms: MenuState) -> usize {
 
         AppendMenuW(
             menu,
-            MF_STRING | if ms.pet == PetId::BlackCat { MF_CHECKED } else { 0 },
-            CMD_PET_BLACK,
-            wide(&format!("形象：{}", PetId::BlackCat.label())).as_ptr(),
-        );
-        AppendMenuW(
-            menu,
-            MF_STRING | if ms.pet == PetId::OrangeCat { MF_CHECKED } else { 0 },
-            CMD_PET_ORANGE,
-            wide(&format!("形象：{}", PetId::OrangeCat.label())).as_ptr(),
-        );
-        AppendMenuW(
-            menu,
             MF_STRING | if ms.pet == PetId::Schnauzer { MF_CHECKED } else { 0 },
             CMD_PET_SCHNAUZER,
             wide(&format!("形象：{}", PetId::Schnauzer.label())).as_ptr(),
@@ -508,14 +494,6 @@ impl AppState {
                 }
                 CMD_PLAY_BALL_MODE => {
                     self.set_ball_play_mode(!self.ball_play_mode);
-                    self.tick();
-                }
-                CMD_PET_BLACK => {
-                    self.set_pet(PetId::BlackCat);
-                    self.tick();
-                }
-                CMD_PET_ORANGE => {
-                    self.set_pet(PetId::OrangeCat);
                     self.tick();
                 }
                 CMD_PET_SCHNAUZER => {

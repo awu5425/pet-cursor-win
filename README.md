@@ -1,30 +1,33 @@
-# Pet Cursor for Windows (Rust)
+# Pet Cursor for Windows — Schnauzer Edition (Rust)
 
-原生 Windows 桌面宠物鼠标（Rust + Win32 双分层透明穿透窗口），仅依赖 `tiny-skia` 与 `windows-sys` 两个 crate。内置 **黑猫 / 橘猫 / 椒盐灰雪纳瑞** 三种 3D 贴纸形象、**17 条内嵌音效**、**3 种 3D 滚动玩具（毛线球 / 网球 / 洞洞球）**，以及面向雪纳瑞定制的 **抛物线玩球模式、半空咬球、动态体力喘气与全套随机闲暇互动**。
+原生 Windows 雪纳瑞桌面宠物鼠标（Rust + Win32 双分层透明穿透窗口），仅依赖 `tiny-skia` 与 `windows-sys` 两个 crate。内置 **椒盐灰雪纳瑞** 3D 贴纸形象、**11 条内嵌音效**、**洞洞球 / 网球** 玩具，以及 **抛物线玩球模式、半空咬球、按距离计算的动态体力喘气冷却与全套随机闲暇互动**。
+
+> **致谢与原版官网引流**：本项目创意与基础架构受原版网页 **Cat Cursor** 启发。为尊重原作者创作，本公开版仅保留原创**雪纳瑞**形象（已移除黑猫/橘猫预设及猫叫音频）。想体验原版超可爱的黑猫 / 橘猫鼠标，请直接访问原作者 **Bitan Paul** 的官方网站 👉 **[cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)**（X: [@bitan_builds](https://x.com/bitan_builds)）。
+
+> **说明**：本公开版（`v0.1.1`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
 
 ## 下载与安装（Windows）
 
-前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.1.0`：
+前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.1.1`：
 
-- **安装版（推荐）**：`PetCursor-Setup-v0.1.0.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 黑猫 / 橘猫 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程并安全还原系统光标。
-- **便携版**：`PetCursor-Portable-v0.1.0-win64.zip` — 解压即用，含 `cat-cursor.exe` 与三个一键 `.bat` 启动/恢复脚本。
+- **安装版（推荐）**：`PetCursor-Setup-v0.1.1.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程并安全还原系统光标。
+- **便携版**：`PetCursor-Portable-v0.1.1-win64.zip` — 解压即用，含 `cat-cursor.exe` 与一键启动 / 恢复 `.bat` 脚本。
 - **本地打包安装包**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后执行 `iscc installer\pet-cursor.iss`（输出至 `dist\`）。
 
 ## 致谢原作者（Credits & Acknowledgments）
 
-- 本项目的桌面宠物鼠标创意、黑猫/橘猫基础 3D 骨骼姿态、程序化动画与贴纸视觉风格均致敬并参考了原版网页作品 **Cat Cursor** —— 感谢原作者 **Bitan Paul**（[@bitan_builds](https://x.com/bitan_builds)）及原站 [cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)。
-- `assets/sfx/` 中猫猫音效（`meow1..4`、`pat`/`pats`、`rub`/`drop`、`fall`、`roll`、`purr`、`sleep`）源自原版网页演示，仅作学习与非商业展示；如用于再分发或商业用途请自行替换。
-- 雪纳瑞专属音效（`bark1`、`bark2`、`yip1`）以及柔和轻叫（`mew1`、`mew2`）为本项目程序化合成生成。
+- 本项目的桌面宠物鼠标创意、基础 3D 骨骼管线与贴纸视觉风格受网页作品 **Cat Cursor** 启发 —— 感谢原作者 **Bitan Paul**（[@bitan_builds](https://x.com/bitan_builds)）及原站 [cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)。
+- 本公开版不包含原版的黑猫 / 橘猫形象及猫叫音频；`assets/sfx/` 中的雪纳瑞吠叫与轻叫音效（`bark1`、`bark2`、`yip1`）为本项目程序化合成生成，其余基础互动拟音（`pat`/`pats`/`rub`/`drop`/`fall`/`roll`/`purr`/`sleep`）仅作学习与非商业演示，如用于再分发或商业用途请自行替换。
 
-## 雪纳瑞形象与专属玩法（Schnauzer Edition）
+## 雪纳瑞外观与专属玩法
 
 ### 外观设计
 - **椒盐灰多层渐变毛色**：背部深灰鞍斑、侧腹银灰过渡、珍珠灰腹部与奶白色胸毛。
 - **标志性面部细节**：雪白络腮胡与眉毛、细长翘睫毛、半立折耳、圆球形短尾（开心时会高频摇尾巴）、厚实墩墩腿毛与柔和动漫描边。
-- **专属玩具**：**珊瑚橙紫孔洞洞球（Holey Ball）** 与 **网球（Tennis Ball）**（可随时与毛线球切换）。
+- **专属玩具**：**珊瑚橙紫孔洞洞球（Holey Ball）**（默认）与 **网球（Tennis Ball）**。
 
 ### 玩球模式（Play Ball Mode）
-在托盘菜单开启「玩球模式」后，鼠标不再牵着小狗跑，而是变为你的抛球之手——左键按住洞洞球顺着滑动轨迹拖拽并甩出，松手按真实抛物线（重力 + 空气阻力 + 地面弹跳 + 边界反弹）飞出：
+在托盘菜单开启「玩球模式」（或按 `Ctrl + Alt + B`）后，鼠标不再牵着小狗跑，而是变为你的抛球之手——左键按住洞洞球顺着滑动轨迹拖拽并甩出，松手按真实抛物线（重力 + 空气阻力 + 地面弹跳 + 边界反弹）飞出：
 
 - **远近皆追（零瞬移）**：自动预测抛物线落点，雪纳瑞以真实物理奔跑追球，抵达后将球叼在嘴里（图层与胡子像素级锁定），再跑回鼠标停留点把球吐在地上，摇尾等待你再次抛出。
 - **近距离半空咬球（`MidAirCatch`）**：朝雪纳瑞方向近距离轻抛时，她会在球落地前抬起双前爪腾空跃起，一口把球咬住后落地送回。
@@ -37,44 +40,35 @@
 ### 日常互动与随机闲暇生态
 - **翻肚皮求摸（`BellyUp`）**：翻过肚皮后，用鼠标在肚皮区域来回轻抚，会眯眼微笑、冒小红心、发出呼噜声并蹬后腿。
 - **间隔随机闲暇动作（防连播）**：坐下闲暇时随机间隔触发前爪扒拉主人求互动（`ScratchBeg`）、后腿挠耳朵（`EarScratch`）、歪头看主人（`HeadTilt`）、下犬式伸懒腰（`DogStretch`）、翘屁股摇尾巴捉迷藏（`PlayBow`，凑近会轻叫闪避两次，第三次翻肚皮讨摸）、以及四肢伸直趴平休息（`Sploot`）。
-- **原地转圈 / 摇晃互动**：鼠标围绕宠物画圈或轻晃可触发 `Purr360` 转圈卖萌；快转或猛晃会触发 `SpinFall` 晕倒。
-- **清脆汪汪声与音量键互动**：托盘右键可随时点击「汪/喵一下」，全局监听且不拦截系统音量调节——**`VolumeUp`** 触发大声汪/喵，**`VolumeDown` / `VolumeMute`** 触发轻柔短叫。
-
-## 黑猫 / 橘猫体验
-
-- **地面灰点追随**：灰色小圆点始终处于宠物脚下的 `y = 0` 地面（`REACH = 41.8`），支持前向牵引与后退/侧闪避让，不与身体重叠；保留 `I-Beam` 文本与缩放光标。
-- **3D 滚动毛线球**：短按单击触发挥爪踢飞（带 3D 滚动纹理、弹跳与 15 段摇曳毛线尾巴）；按住拖拽触发 `Stretch` 双爪扒球跟随并按速度甩出。
-- **完整动画与贴纸描边**：`Idle` / `Walk` / `Run` / `Sit` / `LieDown` / `Sleep` / `Wake` / `PawLeft` / `PawRight` / `PawBoth` / `SpinFall` / `Purr360` / `Stretch` / `Meow` / `Roll` 等全套动作，均禁用额头转圈动画。
+- **原地转圈 / 摇晃互动**：鼠标围绕小狗画圈或轻晃可触发 `Purr360` 转圈卖萌；快转或猛晃会触发 `SpinFall` 晕倒。
+- **清脆汪汪声与音量键互动**：托盘右键可随时点击「汪一下 (Woof!)」，全局监听且不拦截系统音量调节——**`VolumeUp`** 触发清脆大声汪叫，**`VolumeDown` / `VolumeMute`** 触发轻柔短叫。
+- **地面灰点追随**：灰色小圆点始终处于小狗脚下的 `y = 0` 地面（`REACH = 41.8`），支持前向牵引与后退/侧闪避让；保留 `I-Beam` 文本与缩放光标，禁用额头转圈动画。
 
 ## 快捷操控与安全恢复
 
-- **`Ctrl + Alt + R`**：一键恢复系统原始指针、隐藏宠物与球并静音。
+- **`Ctrl + Alt + R`**：一键恢复系统原始指针、隐藏小狗与球并静音。
 - **`Ctrl + Alt + C`**：快速开关。
+- **`Ctrl + Alt + B`**：切换玩球模式（原地待命接抛球）。
 - **托盘左键单击**：快速开关。
-- **托盘右键菜单**：顶置「一键恢复原始鼠标」，支持切换指针模式、音效开关、玩具显示/重置/类型（毛线球 / 网球 / 洞洞球）、**玩球模式**、形象（黑猫 / 橘猫 / 雪纳瑞）、尺寸（小 / 中 / 大）、骨骼调试与「喵/汪一下」。
+- **托盘右键菜单**：顶置「一键恢复原始鼠标」，支持切换指针模式、音效开关、洞洞球显示、**玩球模式**、尺寸（小 / 中 / 大）、骨骼调试与「汪一下 (Woof!)」。
 - **异常/退出自愈**：`panic` hook、`Drop`、`WM_ENDSESSION` 及命令行 `--restore` 均会调用 `SystemParametersInfoW(SPI_SETCURSORS)` 安全还原系统光标。
 
 ## 快速构建与运行
 
 ```powershell
-# 运行全部单元测试（32 项，含多角度不透明/零闪烁、抛物线预测、体力距离曲线与 WinMM 实机回放）
+# 运行全部单元测试（含多角度不透明/零闪烁、抛物线预测、体力距离曲线与 WinMM 实机回放）
 cargo test
 
-# 编译 Release 版本（无控制台窗口，内嵌全部 17 条音效）
+# 编译 Release 版本（无控制台窗口，内嵌全部 11 条音效）
 cargo build --release
 
-# 启动默认形象（或双击 启动猫猫鼠标.bat）
+# 启动（或双击 启动雪纳瑞鼠标.bat）
 .\target\release\cat-cursor.exe
-
-# 直接以雪纳瑞 / 黑猫 / 橘猫形象启动
-.\target\release\cat-cursor.exe --pet schnauzer
-.\target\release\cat-cursor.exe --pet black
-.\target\release\cat-cursor.exe --pet orange
 
 # 自检 WinMM 实机音频回放
 .\target\release\cat-cursor.exe --test-sound
 
-# 导出三形象分镜与玩具预览图（GUI 子系统，建议用 Start-Process -Wait 等待结束）
+# 导出雪纳瑞分镜与玩具预览图（GUI 子系统，建议用 Start-Process -Wait 等待结束）
 Start-Process -FilePath .\target\release\cat-cursor.exe -ArgumentList '--snapshot','.\snapshot_preview' -Wait
 
 # 紧急恢复系统原始鼠标指针（或双击 恢复原始鼠标.bat）
@@ -84,14 +78,15 @@ Start-Process -FilePath .\target\release\cat-cursor.exe -ArgumentList '--snapsho
 ## 目录结构
 
 ```text
-assets/sfx/          # 17 条 22.05kHz mono PCM16 WAV 音效（编译期内嵌）
+assets/sfx/          # 11 条 22.05kHz mono PCM16 WAV 音效（编译期内嵌）
+installer/           # Inno Setup 6 安装包脚本 (pet-cursor.iss)
 src/
-  main.rs            # CLI (--pet / --restore / --snapshot / --qa-angles / --qa-video-frames / --test-sound)
-  pet.rs             # 宠物配置数据模型（黑猫 / 橘猫 / 雪纳瑞）
-  pose.rs            # 3D 骨骼姿态、Fritsch-Carlson 插值与全套猫狗动作采样
+  main.rs            # CLI (--restore / --snapshot / --qa-angles / --qa-video-frames / --test-sound)
+  pet.rs             # 雪纳瑞配置数据模型
+  pose.rs            # 3D 骨骼姿态、Fritsch-Carlson 插值与动作采样
   renderer.rs        # 2D 凸包胶囊 SDF + Marching Squares + 深度遮挡（vis_leg）+ 3D 贴花 + 叼球分层渲染
   controller.rs      # 地面追随、画圈/摇晃识别、玩球追逐/半空接球、按距离体力与喘气冷却、随机闲暇生态
-  yarn.rs            # 3D 滚动玩具（毛线球 / 网球 / 洞洞球）、抛物线物理、落点预测与叼球渲染
+  yarn.rs            # 3D 滚动玩具、抛物线物理、落点预测与叼球渲染
   audio.rs           # WinMM 三缓冲实时混音器（变调、节流、循环淡入淡出）
   win32/
     app.rs           # 双分层窗口、托盘菜单、全局热键与无 Capture 全局钩子拖拽抛球
@@ -105,7 +100,8 @@ docs/ARCHITECTURE.md # 架构说明、渲染管线与玩法设计要点
 - **提权窗口（UAC）**：普通权限下悬浮层无法覆盖管理员窗口，且低级钩子收不到提权窗口输入。
 - **全屏独占游戏 / 反作弊**：部分游戏对全局钩子/顶层窗敏感，游戏前请按 `Ctrl + Alt + R` 暂停。
 - **多平台**：当前仅支持 Windows（Win32 分层窗口与 WinMM）。
+- **代码签名**：安装包暂未签名，首次运行可能触发 Windows SmartScreen「仍要运行」提示。
 
 ## License / 声明
 
-源代码仅供学习与交流使用；再次致谢原作者 **Bitan Paul**（[@bitan_builds](https://x.com/bitan_builds) / [cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)）。`assets/sfx/` 中猫猫原始音效素材权利归原作者所有，请勿用于商业再分发。
+源代码仅供学习与交流使用；再次致谢原作者 **Bitan Paul**（[@bitan_builds](https://x.com/bitan_builds) / [cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)）。`assets/sfx/` 中的基础拟音素材权利归原权利人所有，请勿用于商业再分发。

@@ -800,6 +800,7 @@ impl YarnBall {
     }
 }
 
+#[allow(dead_code)]
 pub fn render_yarn_preview(path: &Path) -> Result<(), String> {
     let mut pm = Pixmap::new(260, 220).ok_or_else(|| "alloc failed".to_string())?;
     pm.fill(Color::from_rgba8(234, 234, 234, 255));

@@ -977,17 +977,17 @@ impl PetController {
                 (tx, ty, yaw)
             }
             IconTrick::PawStretch => {
-                let use_right = if icon.left < wl + 155.0 * sc {
+                let use_right = if icon.left < wl + 145.0 * sc {
                     true
-                } else if icon.right > wr - 155.0 * sc {
+                } else if icon.right > wr - 145.0 * sc {
                     false
                 } else {
                     dog_x >= icon.center_x()
                 };
                 let (raw_x, yaw) = if use_right {
-                    (icon.right + 44.0 * sc, -75.0 * PI / 180.0)
+                    (icon.right + 30.0 * sc, -75.0 * PI / 180.0)
                 } else {
-                    (icon.left - 44.0 * sc, 75.0 * PI / 180.0)
+                    (icon.left - 30.0 * sc, 75.0 * PI / 180.0)
                 };
                 let (tx, ty) = self.clamp_in_work_area(raw_x, icon.paw_ledge_y() + 26.0 * sc, 28.0);
                 (tx, ty, yaw)
@@ -4453,7 +4453,11 @@ mod tests {
             }
         }
         assert!(saw_stretch && finished, "PawStretch should run and finish cleanly");
-        assert!(stretch_x >= icon.right + 38.0, "front paws should rest on icon outer edge rather than deep inside (x={stretch_x}, right={})", icon.right);
+        assert!(
+            stretch_x >= icon.right + 24.0 && stretch_x <= icon.right + 36.0,
+            "front paws should rest cleanly on icon outer rim (x={stretch_x}, right={})",
+            icon.right
+        );
         assert!(stretch_yaw < -0.5, "should face left toward icon (yaw={stretch_yaw})");
         assert!(max_fl_y > 22.0, "front paws must stay elevated (max_fl_y={max_fl_y})");
     }

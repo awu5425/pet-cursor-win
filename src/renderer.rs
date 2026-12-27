@@ -609,6 +609,7 @@ struct Ellipsoid {
     la: f32,
     ya: f32,
     sh_s: f32,
+    u: f32,
 }
 
 impl Default for Ellipsoid {
@@ -618,6 +619,7 @@ impl Default for Ellipsoid {
             oq: 0.0, hq: 0.0, jq: 0.0, av: 0.0, mv: 0.0, dv: 0.0,
             mvt: 0.0, wt: 0.0, h_depth: 0.0, vq: 0.0, pq: 0.0,
             rax: 0.0, faz: 0.0, wa: 0.0, la: 0.0, ya: 0.0, sh_s: 0.0,
+            u: 0.0,
         }
     }
 }
@@ -652,6 +654,16 @@ pub struct RigRenderer {
     lit_rim: Vec<f32>,
     lit_tmp: Vec<f32>,
     lit_pm: Option<Pixmap>,
+    coat_cap: usize,
+    coat_r: Vec<f32>,
+    coat_g: Vec<f32>,
+    coat_b: Vec<f32>,
+    coat_z: Vec<f32>,
+    coat_u: Vec<f32>,
+    coat_w: Vec<f32>,
+    coat_part: Vec<u8>,
+    coat_crease: Vec<f32>,
+    coat_pm: Option<Pixmap>,
 }
 
 impl RigRenderer {
@@ -693,6 +705,16 @@ impl RigRenderer {
             lit_rim: Vec::new(),
             lit_tmp: Vec::new(),
             lit_pm: None,
+            coat_cap: 0,
+            coat_r: Vec::new(),
+            coat_g: Vec::new(),
+            coat_b: Vec::new(),
+            coat_z: Vec::new(),
+            coat_u: Vec::new(),
+            coat_w: Vec::new(),
+            coat_part: Vec::new(),
+            coat_crease: Vec::new(),
+            coat_pm: None,
         }
     }
 
@@ -773,6 +795,7 @@ impl RigRenderer {
             la,
             ya,
             sh_s,
+            u: 0.0,
         });
         idx
     }
@@ -830,13 +853,15 @@ impl RigRenderer {
             let t = i as f32 / u_cnt as f32;
             let k = 1.0 - t;
             let rad = k * k * rp + 2.0 * t * k * rm + t * t * rc;
-            push_iso(self, PART_BODY, v_bez(rig.pelvis, rig.mid, rig.chest, t), rad, Some(ry));
+            let eidx = push_iso(self, PART_BODY, v_bez(rig.pelvis, rig.mid, rig.chest, t), rad, Some(ry));
+            self.ells[eidx].u = t;
         }
         rig.chest_at = b0 + u_cnt;
         for i in 1..=d_cnt {
             let t = i as f32 / d_cnt as f32;
             let rad = mix(rc, rn, t.sqrt());
-            push_iso(self, PART_BODY, v_bez(rig.chest, rig.neck_ctl, rig.head, t), rad, Some(ry));
+            let eidx = push_iso(self, PART_BODY, v_bez(rig.chest, rig.neck_ctl, rig.head, t), rad, Some(ry));
+            self.ells[eidx].u = 1.0 + t;
         }
         self.spans.push(Span { part: PART_BODY, a: b0, b: self.ells.len() - 1, rim: 0 });
 
@@ -858,7 +883,8 @@ impl RigRenderer {
                 let t = i as f32 / cnt as f32;
                 let k = 1.0 - t;
                 let rad = k * k * r0 + 2.0 * t * k * r1 + t * t * r2;
-                push_iso(self, 1 + li, v_bez(anchor, ctrl, lg.paw, t), rad, Some(ry));
+                let eidx = push_iso(self, 1 + li, v_bez(anchor, ctrl, lg.paw, t), rad, Some(ry));
+                self.ells[eidx].u = t * 0.88;
             }
             let ia = f.vec(lg.dir);
             let n0 = profile.foot[0] * profile.foot[0];
@@ -866,7 +892,7 @@ impl RigRenderer {
             let cq = v_nrm(v_cross(Vec3::new(0.0, 1.0, 0.0), lg.dir), Vec3::new(1.0, 0.0, 0.0));
             let va = f.vec(cq);
             let sq2 = profile.foot[2] * profile.foot[2] - n0;
-            self.push_ell(
+            let fidx = self.push_ell(
                 1 + li,
                 lg.foot,
                 m[0] * n0 + ia.x * ia.x * sa + va.x * va.x * sq2,
@@ -877,6 +903,7 @@ impl RigRenderer {
                 m[5] * n0 + ia.z * ia.z * sa + va.z * va.z * sq2,
                 Some(ry),
             );
+            self.ells[fidx].u = 1.0;
             self.spans.push(Span { part: 1 + li, a: b, b: self.ells.len() - 1, rim: 1 });
         }
 
@@ -2276,13 +2303,473 @@ impl RigRenderer {
         pixmap.draw_pixmap(0, 0, pm.as_ref(), &paint, lxf, Some(mask));
     }
 
+    fn draw_schnauzer_body_legs_3d(
+        &mut self,
+        pixmap: &mut Pixmap,
+        rig: &SolvedRig,
+        pose: &PetPose,
+        furnish: [u8; 3],
+        scale: f32,
+        xf: Transform,
+        mask: &Mask,
+        upright_w: f32,
+        chest_cam: f32,
+        upright_chest: f32,
+        fwd: Vec3,
+        side_ax: Vec3,
+        down_ax: Vec3,
+        front_legs: [bool; 4],
+        opacity: f32,
+    ) {
+        if self.ells.is_empty() || self.gw == 0 || self.gh == 0 || opacity <= 0.01 {
+            return;
+        }
+        let a = if scale > 2.2 { 0.48 } else { 0.72 };
+        let ix0 = (self.x0 / a).floor() * a;
+        let iy0 = (self.y0 / a).floor() * a;
+        let lw = ((self.gw as f32 * self.step) / a).ceil() as usize + 2;
+        let lh = ((self.gh as f32 * self.step) / a).ceil() as usize + 2;
+        let area = lw * lh;
+        if area == 0 || lw > 2048 || lh > 2048 {
+            return;
+        }
+        if area > self.coat_cap {
+            self.coat_cap = (area as f32 * 1.3).ceil() as usize;
+            self.coat_r.resize(self.coat_cap, 0.0);
+            self.coat_g.resize(self.coat_cap, 0.0);
+            self.coat_b.resize(self.coat_cap, 0.0);
+            self.coat_z.resize(self.coat_cap, -1000.0);
+            self.coat_u.resize(self.coat_cap, 0.0);
+            self.coat_w.resize(self.coat_cap, 0.0);
+            self.coat_part.resize(self.coat_cap, 255);
+            self.coat_crease.resize(self.coat_cap, 0.0);
+        }
+
+        self.coat_r[..area].fill(0.0);
+        self.coat_g[..area].fill(0.0);
+        self.coat_b[..area].fill(0.0);
+        self.coat_z[..area].fill(-1000.0);
+        self.coat_u[..area].fill(0.0);
+        self.coat_w[..area].fill(0.0);
+        self.coat_part[..area].fill(255);
+        self.coat_crease[..area].fill(0.0);
+
+        let g_low = (1.0 - ss(17.0, 24.0, rig.pelvis.y - pose.root.y)) * (1.0 - ss(0.2, 0.6, pose.root.roll.abs()));
+        let stand_w = 1.0 - ss(0.05, 0.35, g_low);
+        let mid_pt = v_lerp(rig.pelvis, rig.chest, 0.5);
+        let g_top = project(v_add(mid_pt, rig.back, 13.5));
+        let g_bot = project(v_add(mid_pt, rig.back, -13.5));
+        let body_gx = g_bot.x - g_top.x;
+        let body_gy = g_bot.y - g_top.y;
+        let body_g_inv2 = 1.0 / (body_gx * body_gx + body_gy * body_gy).max(1.0);
+        let chest_depth = project(rig.chest).depth;
+        let pelvis_depth = project(rig.pelvis).depth;
+
+        let q_cape = project(v_lerp(rig.chest, rig.neck, 0.50));
+        let v_w = upright_chest * ss(-0.25, 0.12, chest_cam);
+        let q_col = project(v_add(v_add(rig.chest, fwd, 9.2), down_ax, -2.0));
+        let q_vt = project(v_add(v_add(rig.chest, fwd, 9.4), down_ax, 4.5));
+        let vdx = q_vt.x - q_col.x;
+        let vdy = q_vt.y - q_col.y;
+        let v_inv2 = 1.0 / (vdx * vdx + vdy * vdy).max(1.0);
+
+        let chest_vis = upright_chest * ss(-0.32, 0.05, chest_cam);
+        let front_w = chest_vis * ss(0.0, 0.40, chest_cam);
+        let p_center = v_lerp(
+            v_add(v_add(rig.chest, fwd, 10.6), down_ax, 6.0),
+            v_add(v_add(rig.chest, fwd, 9.6), down_ax, 14.2),
+            0.50,
+        );
+        let qc = project(p_center);
+        let ql = project(v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, 9.5), down_ax, 8.8));
+        let qr = project(v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, -9.5), down_ax, 8.8));
+        let ruff_rad = ((ql.x - qr.x).hypot(ql.y - qr.y) * 0.5 + 4.5).max(12.0);
+        let chest_soft_front = ss(0.25, 0.70, chest_cam);
+        let fr = furnish[0] as f32;
+        let fg = furnish[1] as f32;
+        let fb = furnish[2] as f32;
+
+        let mix3 = |c0: [f32; 3], c1: [f32; 3], t: f32| -> [f32; 3] {
+            [mix(c0[0], c1[0], t), mix(c0[1], c1[1], t), mix(c0[2], c1[2], t)]
+        };
+
+        for el in &self.ells {
+            if el.part > 4 {
+                continue;
+            }
+            if el.part >= 1 && front_legs[(el.part - 1) as usize] {
+                continue;
+            }
+            let hw = el.oq.max(0.0).sqrt();
+            let hh = el.jq.max(0.0).sqrt();
+            let v = el.h_depth.max(0.001);
+            let x_start = ((el.mx - hw - ix0) / a).ceil().max(0.0) as isize;
+            let x_end = ((el.mx + hw - ix0) / a).floor().min(lw as f32 - 1.0) as isize;
+            let y_start = ((el.my - hh - iy0) / a).ceil().max(0.0) as isize;
+            let y_end = ((el.my + hh - iy0) / a).floor().min(lh as f32 - 1.0) as isize;
+            if x_start > x_end || y_start > y_end {
+                continue;
+            }
+            let eu = el.u;
+            let is_body = el.part == PART_BODY as u8;
+            let is_front = el.part == 1 || el.part == 2;
+            let torso_ref_z = if is_front { chest_depth } else { pelvis_depth };
+
+            for row in y_start..=y_end {
+                let py = iy0 + row as f32 * a;
+                let oa = py - el.my;
+                let row_off = row as usize * lw;
+                for col in x_start..=x_end {
+                    let px = ix0 + col as f32 * a;
+                    let qa = px - el.mx;
+                    let eq = el.av * qa + el.mv * oa;
+                    let eq_y = el.mv * qa + el.dv * oa;
+                    let fq = 1.0 - qa * eq - oa * eq_y;
+                    if fq <= 0.0 {
+                        continue;
+                    }
+                    let av = (fq * v).sqrt();
+                    let cv = el.mz + el.mvt * qa + el.wt * oa + av;
+
+                    let (cr, cg, cb) = if is_body {
+                        let bt = (((px - g_top.x) * body_gx + (py - g_top.y) * body_gy) * body_g_inv2).clamp(0.0, 1.0);
+                        let c = if bt < 0.35 {
+                            mix3([98.0, 102.0, 110.0], [126.0, 130.0, 138.0], bt / 0.35)
+                        } else if bt < 0.68 {
+                            mix3([126.0, 130.0, 138.0], [147.0, 151.0, 159.0], (bt - 0.35) / 0.33)
+                        } else {
+                            mix3([147.0, 151.0, 159.0], [166.0, 170.0, 178.0], (bt - 0.68) / 0.32)
+                        };
+                        let (mut br, mut bg, mut bb) = (c[0], c[1], c[2]);
+                        if eu >= 0.45 && upright_w > 0.02 {
+                            let d_cape = ((px - q_cape.x) / 16.5).hypot((py - q_cape.y) / 14.5);
+                            if d_cape < 1.0 {
+                                let ca = (1.0 - ss(0.0, 1.0, d_cape)) * 0.76 * upright_w;
+                                br = mix(br, 60.0, ca);
+                                bg = mix(bg, 64.0, ca);
+                                bb = mix(bb, 72.0, ca);
+                            }
+                        }
+                        if v_w > 0.02 && eu >= 0.72 {
+                            let seg_t = (((px - q_col.x) * vdx + (py - q_col.y) * vdy) * v_inv2).clamp(0.0, 1.0);
+                            let sx = q_col.x + vdx * seg_t;
+                            let sy = q_col.y + vdy * seg_t;
+                            let d_col = (px - sx).hypot(py - sy) / 10.5;
+                            if d_col < 1.0 {
+                                let va = (1.0 - ss(0.15, 1.0, d_col)) * 0.70 * v_w;
+                                br = mix(br, 58.0, va);
+                                bg = mix(bg, 62.0, va);
+                                bb = mix(bb, 70.0, va);
+                            }
+                        }
+                        if chest_vis > 0.02 && eu >= 0.48 {
+                            let a_br = (1.0 - ss(0.08, 1.0, (px - qc.x).hypot(py - qc.y) / 12.2)) * 0.90 * chest_vis;
+                            let a_rf = if front_w > 0.02 {
+                                (1.0 - ss(0.10, 1.0, ((px - qc.x) / ruff_rad).hypot((py - (qc.y + 0.5)) / (ruff_rad * 0.88)))) * 0.86 * front_w
+                            } else {
+                                0.0
+                            };
+                            let wa = a_br.max(a_rf);
+                            if wa > 0.001 {
+                                br = mix(br, fr, wa);
+                                bg = mix(bg, fg, wa);
+                                bb = mix(bb, fb, wa);
+                            }
+                        }
+                        (br, bg, bb)
+                    } else {
+                        let c = if is_front {
+                            let c0 = mix3([146.0, 150.0, 158.0], [206.0, 208.0, 212.0], chest_soft_front);
+                            let c1 = mix3([162.0, 166.0, 174.0], [234.0, 234.0, 234.0], chest_soft_front);
+                            if eu < 0.24 {
+                                mix3(c0, c1, (eu / 0.24).clamp(0.0, 1.0))
+                            } else if eu < 0.52 {
+                                mix3(c1, [248.0, 247.0, 244.0], ss(0.24, 0.52, eu))
+                            } else {
+                                mix3([248.0, 247.0, 244.0], [253.0, 251.0, 248.0], ((eu - 0.52) / 0.48).clamp(0.0, 1.0))
+                            }
+                        } else if eu < 0.28 {
+                            mix3([144.0, 148.0, 156.0], [160.0, 164.0, 172.0], (eu / 0.28).clamp(0.0, 1.0))
+                        } else if eu < 0.56 {
+                            mix3([160.0, 164.0, 172.0], [246.0, 245.0, 242.0], ss(0.28, 0.56, eu))
+                        } else {
+                            mix3([246.0, 245.0, 242.0], [253.0, 251.0, 248.0], ((eu - 0.56) / 0.44).clamp(0.0, 1.0))
+                        };
+                        let far_t = ss(2.0, 11.5, torso_ref_z - cv) * stand_w;
+                        (
+                            c[0] * mix(1.0, 0.87, far_t),
+                            c[1] * mix(1.0, 0.89, far_t),
+                            c[2] * mix(1.0, 0.94, far_t),
+                        )
+                    };
+
+                    let idx = row_off + col as usize;
+                    let old_p = self.coat_part[idx];
+                    if old_p == 255 {
+                        self.coat_r[idx] = cr;
+                        self.coat_g[idx] = cg;
+                        self.coat_b[idx] = cb;
+                        self.coat_u[idx] = eu;
+                        self.coat_w[idx] = 1.0;
+                        self.coat_z[idx] = cv;
+                        self.coat_part[idx] = el.part;
+                    } else {
+                        let kv = cv - self.coat_z[idx];
+                        let sigma = if old_p == el.part { 1.8 } else { 0.85 };
+                        if kv > 0.0 {
+                            let zq = if kv > 6.0 { 0.0 } else { (-kv / sigma).exp() };
+                            self.coat_r[idx] = self.coat_r[idx] * zq + cr;
+                            self.coat_g[idx] = self.coat_g[idx] * zq + cg;
+                            self.coat_b[idx] = self.coat_b[idx] * zq + cb;
+                            self.coat_u[idx] = self.coat_u[idx] * zq + eu;
+                            self.coat_w[idx] = self.coat_w[idx] * zq + 1.0;
+                            self.coat_z[idx] = cv;
+                            self.coat_part[idx] = el.part;
+                        } else if kv > -4.8 {
+                            let zq = (kv / sigma).exp();
+                            self.coat_r[idx] += cr * zq;
+                            self.coat_g[idx] += cg * zq;
+                            self.coat_b[idx] += cb * zq;
+                            self.coat_u[idx] += eu * zq;
+                            self.coat_w[idx] += zq;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Normalize all hit pixels and softly blur coat color across masked support (zero staircase speckles)
+        for idx in 0..area {
+            if self.coat_part[idx] != 255 && self.coat_w[idx] > 0.0 {
+                let inv_w = 1.0 / self.coat_w[idx];
+                self.coat_r[idx] *= inv_w;
+                self.coat_g[idx] *= inv_w;
+                self.coat_b[idx] *= inv_w;
+                self.coat_u[idx] *= inv_w;
+                self.coat_w[idx] = 1.0;
+            } else {
+                self.coat_w[idx] = 0.0;
+            }
+        }
+        let side_max = lw.max(lh);
+        if self.lit_tmp.len() < side_max {
+            self.lit_tmp.resize(side_max, 0.0);
+        }
+        let blur_coat_chan = |buf: &mut [f32], wt: &[f32], tmp: &mut [f32], passes: usize| {
+            for _ in 0..passes {
+                for row in 0..lh {
+                    let base = row * lw;
+                    for col in 0..lw {
+                        let k = base + col;
+                        let mut sum = buf[k] * wt[k] * 2.0;
+                        let mut wsum = wt[k] * 2.0;
+                        if col > 0 { sum += buf[k - 1] * wt[k - 1]; wsum += wt[k - 1]; }
+                        if col + 1 < lw { sum += buf[k + 1] * wt[k + 1]; wsum += wt[k + 1]; }
+                        tmp[col] = if wsum > 0.001 { sum / wsum } else { buf[k] };
+                    }
+                    buf[base..base + lw].copy_from_slice(&tmp[..lw]);
+                }
+                for col in 0..lw {
+                    for row in 0..lh {
+                        let k = row * lw + col;
+                        let mut sum = buf[k] * wt[k] * 2.0;
+                        let mut wsum = wt[k] * 2.0;
+                        if row > 0 { sum += buf[k - lw] * wt[k - lw]; wsum += wt[k - lw]; }
+                        if row + 1 < lh { sum += buf[k + lw] * wt[k + lw]; wsum += wt[k + lw]; }
+                        tmp[row] = if wsum > 0.001 { sum / wsum } else { buf[k] };
+                    }
+                    for row in 0..lh {
+                        buf[row * lw + col] = tmp[row];
+                    }
+                }
+            }
+        };
+        let coat_passes = if scale > 2.2 { 2 } else { 1 };
+        blur_coat_chan(&mut self.coat_r[..area], &self.coat_w[..area], &mut self.lit_tmp, coat_passes);
+        blur_coat_chan(&mut self.coat_g[..area], &self.coat_w[..area], &mut self.lit_tmp, coat_passes);
+        blur_coat_chan(&mut self.coat_b[..area], &self.coat_w[..area], &mut self.lit_tmp, coat_passes);
+
+        // Smooth distance-weighted 5x5 depth-step occlusion crease pass (silky ~1.8px stroke, zero jaggies/notches)
+        let pose_crease = mix(1.0, 0.30, g_low);
+        for row in 0..lh {
+            for col in 0..lw {
+                let idx = row * lw + col;
+                let p0 = self.coat_part[idx];
+                if p0 == 255 {
+                    continue;
+                }
+                let z0 = self.coat_z[idx];
+                let u0 = self.coat_u[idx];
+                let mut best = 0.0f32;
+                let r_lo = row.saturating_sub(2);
+                let r_hi = (row + 2).min(lh - 1);
+                let c_lo = col.saturating_sub(2);
+                let c_hi = (col + 2).min(lw - 1);
+                for nr in r_lo..=r_hi {
+                    let dr = (nr as isize - row as isize) as f32;
+                    for nc in c_lo..=c_hi {
+                        if nr == row && nc == col {
+                            continue;
+                        }
+                        let dc = (nc as isize - col as isize) as f32;
+                        let dist = dr.hypot(dc);
+                        if dist > 2.25 {
+                            continue;
+                        }
+                        let nidx = nr * lw + nc;
+                        let p1 = self.coat_part[nidx];
+                        if p1 == 255 || p1 == p0 {
+                            continue;
+                        }
+                        let z1 = self.coat_z[nidx];
+                        let dz_occ = (z1 - z0).max(0.0);
+                        let dz_front = (z0 - z1).max(0.0);
+                        let fw = 1.0 - ss(0.85, 2.25, dist);
+                        let c = if (1..=4).contains(&p0) && (1..=4).contains(&p1) {
+                            let mut lc = (ss(2.0, 10.5, dz_occ) * 0.62 * mix(1.0, 0.48, g_low))
+                                .max(ss(2.6, 11.5, dz_front) * 0.24 * mix(1.0, 0.42, g_low));
+                            if dz_occ <= 2.0 && dz_front <= 2.6 {
+                                lc = lc.max(0.22 * ss(0.55, 0.85, u0));
+                            }
+                            lc
+                        } else {
+                            (ss(4.8, 14.0, dz_occ) * 0.50 * pose_crease)
+                                .max(ss(5.8, 14.5, dz_front) * 0.16 * pose_crease)
+                        } * fw;
+                        if c > best {
+                            best = c;
+                        }
+                    }
+                }
+                self.coat_crease[idx] = best;
+            }
+        }
+        blur_coat_chan(&mut self.coat_crease[..area], &self.coat_w[..area], &mut self.lit_tmp, 1);
+        for idx in 0..area {
+            if self.coat_part[idx] != 255 {
+                let ca = self.coat_crease[idx].clamp(0.0, 0.62);
+                if ca > 0.001 {
+                    self.coat_r[idx] = mix(self.coat_r[idx], 54.0, ca);
+                    self.coat_g[idx] = mix(self.coat_g[idx], 58.0, ca);
+                    self.coat_b[idx] = mix(self.coat_b[idx], 68.0, ca);
+                }
+            }
+        }
+
+        // Gap-fill dilation (10 symmetric BFS passes) for unhit smin / g_low foot-web pixels at finer grid
+        for _ in 0..10 {
+            let mut any_filled = false;
+            for row in 0..lh {
+                let base = row * lw;
+                for col in 0..lw {
+                    let idx = base + col;
+                    if self.coat_w[idx] > 0.0 {
+                        continue;
+                    }
+                    let mut sr = 0.0f32;
+                    let mut sg = 0.0f32;
+                    let mut sb = 0.0f32;
+                    let mut cnt = 0.0f32;
+                    if col > 0 && self.coat_w[idx - 1] >= 0.9 {
+                        sr += self.coat_r[idx - 1]; sg += self.coat_g[idx - 1]; sb += self.coat_b[idx - 1]; cnt += 1.0;
+                    }
+                    if col + 1 < lw && self.coat_w[idx + 1] >= 0.9 {
+                        sr += self.coat_r[idx + 1]; sg += self.coat_g[idx + 1]; sb += self.coat_b[idx + 1]; cnt += 1.0;
+                    }
+                    if row > 0 && self.coat_w[idx - lw] >= 0.9 {
+                        sr += self.coat_r[idx - lw]; sg += self.coat_g[idx - lw]; sb += self.coat_b[idx - lw]; cnt += 1.0;
+                    }
+                    if row + 1 < lh && self.coat_w[idx + lw] >= 0.9 {
+                        sr += self.coat_r[idx + lw]; sg += self.coat_g[idx + lw]; sb += self.coat_b[idx + lw]; cnt += 1.0;
+                    }
+                    if cnt > 0.0 {
+                        self.coat_r[idx] = sr / cnt;
+                        self.coat_g[idx] = sg / cnt;
+                        self.coat_b[idx] = sb / cnt;
+                        self.coat_w[idx] = 0.25;
+                        any_filled = true;
+                    }
+                }
+            }
+            if !any_filled {
+                break;
+            }
+            for idx in 0..area {
+                if self.coat_w[idx] > 0.0 && self.coat_w[idx] < 0.9 {
+                    self.coat_w[idx] = 1.0;
+                }
+            }
+        }
+
+        let needs_alloc = match self.coat_pm.as_ref() {
+            Some(pm) => pm.width() != lw as u32 || pm.height() != lh as u32,
+            None => true,
+        };
+        if needs_alloc {
+            self.coat_pm = Pixmap::new(lw as u32, lh as u32);
+        }
+        let Some(ref mut pm) = self.coat_pm else {
+            return;
+        };
+        let data = pm.data_mut();
+        for idx in 0..area {
+            let o = idx * 4;
+            if self.coat_w[idx] > 0.0 {
+                data[o] = self.coat_r[idx].clamp(0.0, 255.0).round() as u8;
+                data[o + 1] = self.coat_g[idx].clamp(0.0, 255.0).round() as u8;
+                data[o + 2] = self.coat_b[idx].clamp(0.0, 255.0).round() as u8;
+                data[o + 3] = 255;
+            } else {
+                data[o] = 142;
+                data[o + 1] = 146;
+                data[o + 2] = 154;
+                data[o + 3] = 255;
+            }
+        }
+        let paint = PixmapPaint {
+            opacity,
+            blend_mode: BlendMode::SourceOver,
+            quality: FilterQuality::Bilinear,
+        };
+        let lxf = xf.pre_concat(Transform::from_row(a, 0.0, 0.0, a, ix0 - a * 0.5, iy0 - a * 0.5));
+        pixmap.draw_pixmap(0, 0, pm.as_ref(), &paint, lxf, Some(mask));
+
+        // Subtle toe ticks on visible grounded/low-stepping front paws (never on occluded, far-shaded, or high-waving paws)
+        if fwd.z > -0.1 {
+            for li in 0..4 {
+                if front_legs[li] || !rig.legs[li].front || rig.legs[li].paw.y - pose.root.y > 14.0 {
+                    continue;
+                }
+                let fq = project(rig.legs[li].foot);
+                let col_i = ((fq.x - ix0) / a).round() as isize;
+                let row_i = ((fq.y - iy0) / a).round() as isize;
+                if col_i < 0 || row_i < 0 || col_i >= lw as isize || row_i >= lh as isize {
+                    continue;
+                }
+                let idx = row_i as usize * lw + col_i as usize;
+                if self.coat_part[idx] != (1 + li) as u8 || chest_depth - fq.depth >= 3.5 {
+                    continue;
+                }
+                for dx in [-2.6f32, 2.2f32] {
+                    let mut tb = PathBuilder::new();
+                    tb.move_to(fq.x + dx, fq.y + 0.8);
+                    tb.line_to(fq.x + dx * 0.85, fq.y + 4.2);
+                    if let Some(tp) = tb.finish() {
+                        pixmap.stroke_path(&tp, &solid_paint([96, 90, 86], 0.58 * opacity), &round_stroke(0.90), xf, Some(mask));
+                    }
+                }
+            }
+        }
+    }
+
     fn draw_schnauzer_coat(
-        &self,
+        &mut self,
         pixmap: &mut Pixmap,
         rig: &SolvedRig,
         pose: &PetPose,
         profile: &PetProfile,
         furnish: [u8; 3],
+        scale: f32,
         xf: Transform,
         mask: &Mask,
     ) {
@@ -2372,6 +2859,52 @@ impl RigRenderer {
             cap_to_p(pixmap, p0, p1, w, &solid_paint(col, a));
         };
 
+        let leg_cream = [248u8, 246, 242];
+        let ink_col = [52u8, 55, 62];
+        let rolled = pose.root.roll.abs() > 1.2;
+        let roll_w = ss(0.85, 1.95, pose.root.roll.abs());
+        let upright_w = 1.0 - roll_w;
+
+        // Shared torso/head axes and depth sorting
+        let fwd = rig.frame.dir(Vec3::new(0.0, 0.0, 1.0));
+        let side_ax = rig.frame.dir(Vec3::new(1.0, 0.0, 0.0));
+        let down_ax = rig.frame.dir(Vec3::new(0.0, -1.0, 0.0));
+        let chest_cam = fwd.y * SE + fwd.z * CE;
+        let upright_chest = ss(16.0, 24.0, pose.chest.y);
+
+        let leg_tol = if rolled { 3.2 } else { 2.6 };
+        let head_depth = project(rig.head).depth;
+        let head_face_depth = project(rig.hp(0.0, -4.0, 22.0)).depth;
+        let mut leg_order = [0usize, 1, 2, 3];
+        let mut leg_depths = [0.0f32; 4];
+        let mut front_legs = [false; 4];
+        for i in 0..4 {
+            let lg = rig.legs[i];
+            leg_depths[i] = lg.hip.z * 0.55 + lg.paw.z * 0.45 - (lg.paw.y - pose.root.y) * 0.50
+                + if lg.front { 1.5 * chest_cam } else { -1.5 * chest_cam };
+            front_legs[i] = if rolled {
+                project(lg.paw).depth > head_depth + 2.0
+            } else {
+                !lg.front && (lg.paw.y - pose.root.y) > 22.0 && project(lg.paw).depth > head_face_depth + 1.5
+            };
+        }
+        leg_order.sort_by(|&a, &b| {
+            leg_depths[a].partial_cmp(&leg_depths[b]).unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        // True 3D per-pixel Z-buffer body + legs coat (eliminates all 2D painter's-order flips, shoulder arcs, and Sleep △)
+        if !rolled {
+            self.draw_schnauzer_body_legs_3d(
+                pixmap, rig, pose, furnish, scale, xf, mask,
+                upright_w, chest_cam, upright_chest, fwd, side_ax, down_ax, front_legs, 1.0,
+            );
+        } else if upright_w > 0.02 {
+            self.draw_schnauzer_body_legs_3d(
+                pixmap, rig, pose, furnish, scale, xf, mask,
+                upright_w, chest_cam, upright_chest, fwd, side_ax, down_ax, front_legs, upright_w,
+            );
+        }
+
         let vis = |p: Vec3, part_idx: usize, tol: f32| -> bool {
             let q = project(p);
             let occ = self.depth_at(q.x, q.y, 1u32 << (part_idx as u32));
@@ -2382,11 +2915,6 @@ impl RigRenderer {
             let occ = self.depth_at(q.x, q.y, !(1u32 << (PART_BODY as u32)));
             occ <= q.depth + tol
         };
-        let leg_cream = [248u8, 246, 242];
-        let ink_col = [52u8, 55, 62];
-        let rolled = pose.root.roll.abs() > 1.2;
-        let roll_w = ss(0.85, 1.95, pose.root.roll.abs());
-        let upright_w = 1.0 - roll_w;
         const LEG_OCC_MASK: u32 = !((1u32 << (PART_BODY as u32))
             | (1u32 << (PART_SKULL as u32))
             | (1u32 << (PART_EAR_L as u32))
@@ -2401,48 +2929,7 @@ impl RigRenderer {
             }
         };
 
-        // Shared torso/head axes and depth sorting for 3-layer painter's order (Far Legs -> Torso -> Near Legs)
-        let fwd = rig.frame.dir(Vec3::new(0.0, 0.0, 1.0));
-        let side_ax = rig.frame.dir(Vec3::new(1.0, 0.0, 0.0));
-        let down_ax = rig.frame.dir(Vec3::new(0.0, -1.0, 0.0));
-        let chest_cam = fwd.y * SE + fwd.z * CE;
-        let upright_chest = ss(16.0, 24.0, pose.chest.y);
-
-        let leg_tol = if rolled { 3.2 } else { 2.6 };
-        let head_depth = project(rig.head).depth;
-        let head_face_depth = project(rig.hp(0.0, -4.0, 22.0)).depth;
-        let mut leg_order = [0usize, 1, 2, 3];
-        let mut leg_depths = [0.0f32; 4];
-        let mut is_far = [false; 4];
-        let mut front_legs = [false; 4];
-        let spine_z = rig.spine.z;
-        for i in 0..4 {
-            let lg = rig.legs[i];
-            // Weight hip + paw Z and subtract lift height so lower planted near-side front paw always draws over higher lifted far-side paw
-            leg_depths[i] = lg.hip.z * 0.55 + lg.paw.z * 0.45 - (lg.paw.y - pose.root.y) * 0.50
-                + if lg.front { 1.5 * chest_cam } else { -1.5 * chest_cam };
-            let leg_mid_z = v_lerp(lg.hip, lg.paw, 0.45).z;
-            is_far[i] = if rolled {
-                false
-            } else if lg.front {
-                // Front leg is behind torso only when behind chest AND behind torso mid-spine (never when stepping forward at ±20°..±65°!)
-                lg.hip.z < rig.chest.z - 1.5 && leg_mid_z < spine_z - 1.0 && lg.hip.z < spine_z - 1.0
-            } else {
-                // Hind leg is behind torso if on far side of pelvis OR deep behind spine in forward-diagonal walk (±15°..±38°)
-                (lg.hip.z < rig.pelvis.z - 1.5 && lg.paw.z < rig.pelvis.z + 3.5)
-                    || (chest_cam > 0.35 && lg.hip.z < spine_z - 6.5)
-            };
-            front_legs[i] = if rolled {
-                project(lg.paw).depth > head_depth + 2.0
-            } else {
-                !lg.front && (lg.paw.y - pose.root.y) > 22.0 && project(lg.paw).depth > head_face_depth + 1.5
-            };
-        }
-        leg_order.sort_by(|&a, &b| {
-            leg_depths[a].partial_cmp(&leg_depths[b]).unwrap_or(std::cmp::Ordering::Equal)
-        });
-
-        let draw_leg = |pixmap: &mut Pixmap, li: usize, in_front_of_head: bool, far_leg: bool| {
+        let draw_leg = |pixmap: &mut Pixmap, li: usize, in_front_of_head: bool| {
             let lg = rig.legs[li];
             let h_to_k_50 = v_lerp(lg.hip, lg.knee, 0.50);
             let k_to_p_72 = v_lerp(lg.knee, lg.paw, 0.72);
@@ -2454,214 +2941,61 @@ impl RigRenderer {
 
             let gh = project(lg.hip);
             let gf = project(lg.foot);
-            let lift_w = ss(2.0, 10.0, lg.paw.y - pose.root.y - 4.6);
-            if rolled || in_front_of_head {
-                let leg_grad = if lg.front {
-                    lin_paint(
-                        (gh.x, gh.y),
-                        (gf.x, gf.y),
-                        &[
-                            (0.00, [132, 136, 144], 1.0),
-                            (0.22, [154, 158, 166], 1.0),
-                            (0.44, [212, 213, 214], 1.0),
-                            (0.62, [246, 245, 241], 1.0),
-                            (1.00, [252, 250, 246], 1.0),
-                        ],
-                    )
-                } else {
-                    lin_paint(
-                        (gh.x, gh.y),
-                        (gf.x, gf.y),
-                        &[
-                            (0.00, [126, 130, 138], 1.0),
-                            (0.26, [150, 154, 162], 1.0),
-                            (0.48, [210, 211, 214], 1.0),
-                            (0.66, [246, 245, 241], 1.0),
-                            (1.00, [252, 250, 246], 1.0),
-                        ],
-                    )
-                };
-
-                // Soft contour halo strictly around rolled (BellyUp/SpinFall) or foreground paws overlapping head/beard
-                if paw_ok || foot_ok {
-                    let (c_col, c_a, c_pad) = if in_front_of_head {
-                        (ink_col, 0.48, 2.0)
-                    } else {
-                        ([132, 136, 144], 0.44, 1.5)
-                    };
-                    if in_front_of_head {
-                        cap_to_a(pixmap, k_to_p_72, lg.paw, profile.paw * 1.98 + c_pad, c_col, c_a);
-                    }
-                    cap_to_a(pixmap, lg.paw, lg.foot, profile.paw * 1.98 + c_pad, c_col, c_a);
-                    if foot_ok {
-                        ell_at(pixmap, lg.foot, profile.foot[1] * 1.02 + c_pad * 0.48, profile.foot[0] * 1.10 + c_pad * 0.48, c_col, c_a);
-                    }
-                }
-
-                if hip_ok && knee_ok {
-                    cap_to_p(pixmap, lg.hip, lg.knee, profile.paw * 2.20, &leg_grad);
-                }
-                if knee_ok && mid_ok {
-                    cap_to_p(pixmap, lg.knee, lg.paw, profile.paw * 2.00, &leg_grad);
-                } else if mid_ok && paw_ok {
-                    cap_to_p(pixmap, k_to_p_72, lg.paw, profile.paw * 1.94, &leg_grad);
-                }
-                if paw_ok || foot_ok {
-                    cap_to_p(pixmap, lg.paw, lg.foot, profile.paw * 1.94, &leg_grad);
-                }
+            let leg_grad = if lg.front {
+                lin_paint(
+                    (gh.x, gh.y),
+                    (gf.x, gf.y),
+                    &[
+                        (0.00, [132, 136, 144], 1.0),
+                        (0.22, [154, 158, 166], 1.0),
+                        (0.44, [212, 213, 214], 1.0),
+                        (0.62, [246, 245, 241], 1.0),
+                        (1.00, [252, 250, 246], 1.0),
+                    ],
+                )
             } else {
-                // Exact 3D per-leg silhouette fill + crisp lower-leg outline (zero over-wide tube spill, zero hip/shoulder arcs)
-                let mut g_start = project(v_lerp(lg.hip, lg.knee, 0.25));
-                let g_end = if !lg.front && lift_w > 0.01 {
-                    project(v_lerp(lg.paw, lg.foot, lift_w))
-                } else if lg.front && lift_w > 0.01 {
-                    project(v_lerp(lg.paw, lg.foot, 0.45 * lift_w))
+                lin_paint(
+                    (gh.x, gh.y),
+                    (gf.x, gf.y),
+                    &[
+                        (0.00, [126, 130, 138], 1.0),
+                        (0.26, [150, 154, 162], 1.0),
+                        (0.48, [210, 211, 214], 1.0),
+                        (0.66, [246, 245, 241], 1.0),
+                        (1.00, [252, 250, 246], 1.0),
+                    ],
+                )
+            };
+
+            // Soft contour halo strictly around rolled (BellyUp/SpinFall) or foreground paws overlapping head/beard
+            if paw_ok || foot_ok {
+                let (c_col, c_a, c_pad) = if in_front_of_head {
+                    (ink_col, 0.48, 2.0)
                 } else {
-                    project(lg.paw)
+                    ([132, 136, 144], 0.44, 1.5)
                 };
-                let gdx = g_end.x - g_start.x;
-                let gdy = g_end.y - g_start.y;
-                let gdl = gdx.hypot(gdy);
-                if gdl < 16.0 {
-                    let (ux, uy) = if gdl > 0.5 { (gdx / gdl, gdy / gdl) } else { (0.0, 1.0) };
-                    g_start.x = g_end.x - ux * 16.0;
-                    g_start.y = g_end.y - uy * 16.0;
+                if in_front_of_head {
+                    cap_to_a(pixmap, k_to_p_72, lg.paw, profile.paw * 1.98 + c_pad, c_col, c_a);
                 }
-                let leg_bb = self.part_bbox(1 + li);
-                let leg_loops = self.marching_squares_ro(1 + li, 0.0, 2, leg_bb);
-                let leg_path = Self::loops_to_path(&leg_loops);
-                let chest_soft = if lg.front { ss(0.30, 0.72, chest_cam) } else { 0.0 };
-                let side_sh = 1.0 - ss(0.30, 0.70, chest_cam.abs());
-                let flank_a = 1.0 - chest_soft;
-                let hind_flank_a = 1.0 - ss(0.20, 0.65, lift_w);
-                let hind_lift_out = if lg.front { 1.0 } else { 1.0 - ss(0.25, 0.75, lift_w) };
-                let c_fmid = [
-                    mix(214.0, 246.0, chest_soft).round() as u8,
-                    mix(216.0, 245.0, chest_soft).round() as u8,
-                    mix(220.0, 242.0, chest_soft).round() as u8,
-                ];
-                let leg_grad = if far_leg {
-                    lin_paint(
-                        (g_start.x, g_start.y),
-                        (g_end.x, g_end.y),
-                        &[
-                            (0.00, [156, 160, 170], 0.00),
-                            (mix(0.28, 0.18, side_sh), [mix(164.0, 176.0, side_sh).round() as u8, mix(168.0, 182.0, side_sh).round() as u8, mix(176.0, 194.0, side_sh).round() as u8], mix(0.00, 0.85, side_sh)),
-                            (mix(0.52, 0.42, side_sh), [mix(214.0, 206.0, side_sh).round() as u8, mix(215.0, 210.0, side_sh).round() as u8, mix(218.0, 220.0, side_sh).round() as u8], mix(0.75, 1.00, side_sh)),
-                            (mix(0.74, 0.72, side_sh), [mix(244.0, 218.0, side_sh).round() as u8, mix(243.0, 222.0, side_sh).round() as u8, mix(240.0, 230.0, side_sh).round() as u8], 1.00),
-                            (1.00, [mix(250.0, 226.0, side_sh).round() as u8, mix(248.0, 229.0, side_sh).round() as u8, mix(245.0, 236.0, side_sh).round() as u8], 1.00),
-                        ],
-                    )
-                } else if lg.front {
-                    lin_paint(
-                        (g_start.x, g_start.y),
-                        (g_end.x, g_end.y),
-                        &[
-                            (0.00, [150, 154, 162], 0.00),
-                            (0.12, [156, 160, 168], 0.45 * flank_a),
-                            (0.24, [162, 166, 174], 1.00 * flank_a),
-                            (0.38, c_fmid, mix(1.00, 0.65, chest_soft)),
-                            (0.52, [248, 247, 244], 1.00),
-                            (1.00, [253, 251, 248], 1.00),
-                        ],
-                    )
-                } else {
-                    lin_paint(
-                        (g_start.x, g_start.y),
-                        (g_end.x, g_end.y),
-                        &[
-                            (0.00, [150, 154, 162], 0.00),
-                            (mix(0.10, 0.30, lift_w), [154, 158, 166], 0.55 * hind_flank_a),
-                            (mix(0.22, 0.52, lift_w), [160, 164, 172], 1.00 * hind_flank_a),
-                            (mix(0.38, 0.72, lift_w), [196, 198, 204], mix(1.00, 0.38, lift_w)),
-                            (mix(0.56, 0.88, lift_w), [248, 247, 244], mix(1.00, 0.90, lift_w)),
-                            (1.00, [253, 251, 248], 1.00),
-                        ],
-                    )
-                };
-                let leg_out_fade = 1.0 - ss(0.45, 1.05, pose.root.roll.abs());
-                let front_zero_soft = if lg.front { ss(0.74, 0.86, chest_cam) } else { 0.0 };
-                let o_a = if far_leg {
-                    mix(0.30, 0.68, side_sh) * leg_out_fade
-                } else {
-                    mix(0.74, 0.40, chest_soft) * mix(1.0, 0.75, front_zero_soft) * leg_out_fade * hind_lift_out
-                };
-                let outline_grad = if far_leg {
-                    lin_paint(
-                        (g_start.x, g_start.y),
-                        (g_end.x, g_end.y),
-                        &[
-                            (0.00, [52, 56, 66], o_a * side_sh),
-                            (mix(0.44, 0.26, side_sh), [52, 56, 66], o_a * side_sh),
-                            (mix(0.70, 0.48, side_sh), [52, 56, 66], o_a),
-                            (1.00, [52, 56, 66], o_a),
-                        ],
-                    )
-                } else if lg.front {
-                    let p0 = (mix(0.32, 0.60, chest_soft) + 0.14 * lift_w * chest_soft).min(0.78);
-                    let p1 = (mix(0.50, 0.78, chest_soft) + 0.10 * lift_w * chest_soft).min(0.90);
-                    let p2 = (mix(0.68, 0.88, chest_soft) + 0.06 * lift_w * chest_soft).min(0.96);
-                    lin_paint(
-                        (g_start.x, g_start.y),
-                        (g_end.x, g_end.y),
-                        &[
-                            (0.00, [52, 56, 66], 0.00),
-                            (p0, [52, 56, 66], 0.00),
-                            (p1, [52, 56, 66], o_a * 0.85),
-                            (p2, [52, 56, 66], o_a),
-                            (1.00, [52, 56, 66], o_a),
-                        ],
-                    )
-                } else {
-                    lin_paint(
-                        (g_start.x, g_start.y),
-                        (g_end.x, g_end.y),
-                        &[
-                            (0.00, [52, 56, 66], 0.00),
-                            (0.34, [52, 56, 66], 0.00),
-                            (0.54, [52, 56, 66], o_a * 0.85),
-                            (0.70, [52, 56, 66], o_a),
-                            (1.00, [52, 56, 66], o_a),
-                        ],
-                    )
-                };
-                if let Some(lp) = leg_path {
-                    pixmap.fill_path(&lp, &leg_grad, FillRule::Winding, xf, Some(mask));
-                    if o_a > 0.02 {
-                        pixmap.stroke_path(&lp, &outline_grad, &round_stroke(1.65), xf, Some(mask));
-                    }
-                } else {
-                    let mut chain: Vec<Pt2d> = Vec::with_capacity(4);
-                    for p in [lg.hip, lg.knee, lg.paw, lg.foot] {
-                        let q = project(p);
-                        if let Some(last) = chain.last() {
-                            if (q.x - last.x).hypot(q.y - last.y) < 0.25 {
-                                continue;
-                            }
-                        }
-                        chain.push(q);
-                    }
-                    if chain.len() >= 2 {
-                        let mut lb = PathBuilder::new();
-                        lb.move_to(chain[0].x, chain[0].y);
-                        for pt in &chain[1..] {
-                            lb.line_to(pt.x, pt.y);
-                        }
-                        let leg_w = if lg.front {
-                            mix(2.38, 1.98, lift_w)
-                        } else {
-                            mix(2.75, 1.92, lift_w)
-                        } * profile.paw;
-                        if let Some(lp) = lb.finish() {
-                            pixmap.stroke_path(&lp, &leg_grad, &round_stroke(leg_w), xf, Some(mask));
-                        }
-                    }
+                cap_to_a(pixmap, lg.paw, lg.foot, profile.paw * 1.98 + c_pad, c_col, c_a);
+                if foot_ok {
+                    ell_at(pixmap, lg.foot, profile.foot[1] * 1.02 + c_pad * 0.48, profile.foot[0] * 1.10 + c_pad * 0.48, c_col, c_a);
                 }
             }
-            if (rolled || in_front_of_head) && foot_ok {
+
+            if hip_ok && knee_ok {
+                cap_to_p(pixmap, lg.hip, lg.knee, profile.paw * 2.20, &leg_grad);
+            }
+            if knee_ok && mid_ok {
+                cap_to_p(pixmap, lg.knee, lg.paw, profile.paw * 2.00, &leg_grad);
+            } else if mid_ok && paw_ok {
+                cap_to_p(pixmap, k_to_p_72, lg.paw, profile.paw * 1.94, &leg_grad);
+            }
+            if paw_ok || foot_ok {
+                cap_to_p(pixmap, lg.paw, lg.foot, profile.paw * 1.94, &leg_grad);
                 ell_at(pixmap, lg.foot, profile.foot[1] * 1.0, profile.foot[0] * 1.08, leg_cream, 1.0);
             }
-            if !far_leg && foot_ok && ((!rolled && lg.front && fwd.z > -0.1) || (!rolled && !lg.front && in_front_of_head)) {
+            if foot_ok && ((!rolled && lg.front && fwd.z > -0.1) || (!rolled && !lg.front && in_front_of_head)) {
                 let fq = project(lg.foot);
                 for dx in [-2.6f32, 2.2f32] {
                     let mut tb = PathBuilder::new();
@@ -2673,60 +3007,6 @@ impl RigRenderer {
                 }
             }
         };
-
-        // Layer 1: Far legs strictly behind the opaque torso coat
-        if !rolled {
-            for &li in &leg_order {
-                if is_far[li] && !front_legs[li] {
-                    draw_leg(pixmap, li, false, true);
-                }
-            }
-        }
-
-        // Layer 2: Exact 3D PART_BODY silhouette when standing/walking (no foot webbing) cleanly separates grey belly from Far Legs
-        let g_low = (1.0 - ss(17.0, 24.0, rig.pelvis.y - pose.root.y)) * (1.0 - ss(0.2, 0.6, pose.root.roll.abs()));
-        let body_path_w = (1.0 - ss(0.0, 0.25, g_low)) * (1.0 - ss(0.15, 0.55, pose.root.roll.abs()));
-        let cap_w = 1.0 - body_path_w;
-        if upright_w > 0.02 {
-            let mid_pt = v_lerp(rig.pelvis, rig.chest, 0.5);
-            let g_top = project(v_add(mid_pt, rig.back, 13.5));
-            let g_bot = project(v_add(mid_pt, rig.back, -13.5));
-            let make_body_grad = |w: f32| {
-                lin_paint(
-                    (g_top.x, g_top.y),
-                    (g_bot.x, g_bot.y),
-                    &[
-                        (0.00, [98, 102, 110], w),
-                        (0.35, [126, 130, 138], w),
-                        (0.68, [147, 151, 159], w),
-                        (1.00, [166, 170, 178], w),
-                    ],
-                )
-            };
-            if cap_w > 0.02 {
-                let cap_grad = make_body_grad(cap_w * upright_w);
-                cap_to_p(pixmap, rig.pelvis, rig.spine, 26.0, &cap_grad);
-                cap_to_p(pixmap, rig.spine, rig.chest, 26.0, &cap_grad);
-                cap_to_p(pixmap, rig.chest, rig.neck, 21.0, &cap_grad);
-            }
-            if body_path_w > 0.02 {
-                let body_grad = make_body_grad(body_path_w * upright_w);
-                let body_bb = self.part_bbox(PART_BODY);
-                let body_loops = self.marching_squares_ro(PART_BODY, 0.0, 2, body_bb);
-                if let Some(body_path) = Self::loops_to_path(&body_loops) {
-                    // Stroke outer belly edge BEFORE fill so only the outer 1.2px caps Layer 1 Far Legs (zero ankle-cuff bleed on Near Legs)
-                    let belly_edge_a = mix(0.18, 0.46, 1.0 - ss(0.30, 0.70, chest_cam.abs()));
-                    pixmap.stroke_path(
-                        &body_path,
-                        &solid_paint([48, 52, 60], belly_edge_a * body_path_w * upright_w),
-                        &round_stroke(2.40),
-                        xf,
-                        Some(mask),
-                    );
-                    pixmap.fill_path(&body_path, &body_grad, FillRule::Winding, xf, Some(mask));
-                }
-            }
-        }
 
         // Feathered cream-white upturned tummy patch for playful BellyUp (zero hard oval rim)
         let tummy_w = roll_w * (1.0 - ss(0.05, 0.25, pose.eyes.dizzy));
@@ -2745,98 +3025,12 @@ impl RigRenderer {
             cap_to_p(pixmap, v_add(rig.pelvis, rig.back, -4.5), v_add(rig.chest, rig.back, -4.5), 22.0, &tum_p);
         }
 
-        // Real Pepper coat pattern: dark charcoal nape/withers cape & V-collar -> continuous snowy-white lower chest -> white legs
-        if !rolled && upright_w > 0.02 {
-            // Dark charcoal nape/withers cape (Photos 1, 3, 4, 5)
-            let p_cape = v_lerp(rig.chest, rig.neck, 0.50);
-            let q_cape = project(p_cape);
-            let cape_p = rad_paint(
-                (q_cape.x, q_cape.y),
-                18.0,
-                &[
-                    (0.00, [58, 62, 70], 0.86 * upright_w),
-                    (0.52, [74, 78, 86], 0.64 * upright_w),
-                    (1.00, [118, 122, 130], 0.0),
-                ],
-            );
-            ell_paint(pixmap, p_cape, 16.5, 14.5, &cape_p);
-
-            // Front upper-chest dark charcoal V-collar directly beneath the chin
-            let v_w = upright_chest * ss(-0.25, 0.12, chest_cam);
-            if v_w > 0.02 {
-                let p_col = v_add(v_add(rig.chest, fwd, 9.2), down_ax, -2.0);
-                let q_col = project(p_col);
-                let col_p = rad_paint(
-                    (q_col.x, q_col.y),
-                    12.0,
-                    &[
-                        (0.00, [54, 58, 66], 0.88 * v_w),
-                        (0.65, [64, 68, 76], 0.62 * v_w),
-                        (1.00, [118, 122, 130], 0.0),
-                    ],
-                );
-                let p_vl = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, 8.5), down_ax, -3.5);
-                let p_vr = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, -8.5), down_ax, -3.5);
-                let p_vt = v_add(v_add(rig.chest, fwd, 9.4), down_ax, 4.5);
-                let q_vl = project(p_vl);
-                let q_vr = project(p_vr);
-                let q_vt = project(p_vt);
-                let mut cb = PathBuilder::new();
-                cb.move_to(q_vl.x, q_vl.y);
-                cb.quad_to(q_col.x, q_col.y - 2.2, q_vr.x, q_vr.y);
-                cb.quad_to(mix(q_vr.x, q_vt.x, 0.48), mix(q_vr.y, q_vt.y, 0.62), q_vt.x, q_vt.y);
-                cb.quad_to(mix(q_vl.x, q_vt.x, 0.48), mix(q_vl.y, q_vt.y, 0.62), q_vl.x, q_vl.y);
-                cb.close();
-                if let Some(cp) = cb.finish() {
-                    pixmap.fill_path(&cp, &col_p, FillRule::Winding, xf, Some(mask));
+        // Rolled Pass-A legs (BellyUp/SpinFall)
+        if rolled {
+            for &li in &leg_order {
+                if !front_legs[li] {
+                    draw_leg(pixmap, li, false);
                 }
-            }
-        }
-        let chest_vis = upright_chest * ss(-0.32, 0.05, chest_cam);
-        if !rolled && chest_vis > 0.02 {
-            // Soft radial snowy-white lower chest cloud BELOW the dark V-collar (zero straight/capsule edges at any angle)
-            let p_lo_top = v_add(v_add(rig.chest, fwd, 10.6), down_ax, 6.0);
-            let p_lo_bot = v_add(v_add(rig.chest, fwd, 9.6), down_ax, 14.2);
-            let p_center = v_lerp(p_lo_top, p_lo_bot, 0.50);
-            let qc = project(p_center);
-            let brisket_p = rad_paint(
-                (qc.x, qc.y),
-                11.5,
-                &[
-                    (0.00, furnish, 0.90 * chest_vis),
-                    (0.42, [244, 242, 238], 0.68 * chest_vis),
-                    (0.76, [212, 214, 220], 0.24 * chest_vis),
-                    (1.00, [178, 182, 190], 0.0),
-                ],
-            );
-            ell_paint(pixmap, p_center, 11.5, 11.5, &brisket_p);
-
-            // Front/3-4 broad soft feathered radial lower-chest puff fusing both white front legs (zero boxy edges!)
-            let front_w = chest_vis * ss(0.0, 0.40, chest_cam);
-            if front_w > 0.02 {
-                let p_l = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, 9.5), down_ax, 8.8);
-                let p_r = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, -9.5), down_ax, 8.8);
-                let ql = project(p_l);
-                let qr = project(p_r);
-                let rad = ((ql.x - qr.x).hypot(ql.y - qr.y) * 0.5 + 4.5).max(12.0);
-                let ruff_p = rad_paint(
-                    (qc.x, qc.y + 0.5),
-                    rad,
-                    &[
-                        (0.00, furnish, 0.88 * front_w),
-                        (0.44, [244, 242, 238], 0.66 * front_w),
-                        (0.76, [212, 214, 220], 0.24 * front_w),
-                        (1.00, [178, 182, 190], 0.0),
-                    ],
-                );
-                ell_paint(pixmap, p_center, rad, rad * 0.88, &ruff_p);
-            }
-        }
-
-        // Layer 3: Near legs (and rolled Pass-A legs) painted cleanly in front of the torso coat
-        for &li in &leg_order {
-            if !front_legs[li] && (rolled || !is_far[li]) {
-                draw_leg(pixmap, li, false, false);
             }
         }
 
@@ -2898,17 +3092,18 @@ impl RigRenderer {
             if !rolled && throat_w > 0.02 {
                 let p_th_top = rig.hp(0.0, -12.8, 9.5);
                 let p_th_bot = v_add(v_lerp(rig.neck, rig.chest, 0.58), fwd, 9.2);
-                let tc = project(v_lerp(p_th_top, p_th_bot, 0.45));
+                let p_th_mid = v_lerp(p_th_top, p_th_bot, 0.45);
+                let tc = project(p_th_mid);
                 let throat_p = rad_paint(
                     (tc.x, tc.y),
-                    16.5 * hs,
+                    11.5 * hs,
                     &[
-                        (0.00, [250, 248, 244], 0.80 * throat_w),
-                        (0.52, [234, 232, 228], 0.48 * throat_w),
+                        (0.00, [250, 248, 244], 0.78 * throat_w),
+                        (0.50, [234, 232, 228], 0.42 * throat_w),
                         (1.00, [162, 166, 174], 0.0),
                     ],
                 );
-                cap_to_p(pixmap, p_th_top, p_th_bot, 10.6 * hs, &throat_p);
+                ell_paint(pixmap, p_th_mid, 11.0 * hs, 11.5 * hs, &throat_p);
             }
             // A. Upper boxy snout beard capsule (flush to z ~ 30.1 below dark nose-bridge top strip)
             cap_to_p(pixmap, rig.hp(0.0, -5.4, 14.8), rig.hp(0.0, -5.2, 24.8), 10.6 * hs, &beard_p);
@@ -3135,15 +3330,16 @@ impl RigRenderer {
                 ell_paint(pixmap, rig.hp(0.0, 13.8, 3.0), 10.0 * hs, 4.0 * hs, &cr_p);
 
                 // Soft, slightly shorter cloudy-fur snowy eyebrows with continuous smoothstep depth fade
+                let head_y_cam = rig.head_y.y * SE + rig.head_y.z * CE;
                 for sx in [1.0f32, -1.0f32] {
-                    let brow_f = head_x_cam * sx * 0.48 + face_z * 0.88;
-                    if brow_f <= 0.02 {
+                    let brow_f = head_x_cam * sx * 0.38 + head_y_cam * 0.34 + face_z * 0.86;
+                    if brow_f <= -0.04 {
                         continue;
                     }
                     let q_brow = project(rig.hp(sx * 8.0, 10.8, 13.6));
                     let occ_b = self.depth_at(q_brow.x, q_brow.y, !(1u32 << (PART_BODY as u32)));
                     let depth_fade = ss(-1.5, 4.5, q_brow.depth - occ_b + 5.5);
-                    let brow_a = ss(0.02, 0.30, brow_f) * depth_fade * 0.92;
+                    let brow_a = ss(-0.04, 0.24, brow_f) * depth_fade * 0.92;
                     if brow_a <= 0.02 {
                         continue;
                     }
@@ -3168,7 +3364,7 @@ impl RigRenderer {
         // Pass B: Foreground legs painted OVER the beard
         for &li in &leg_order {
             if front_legs[li] {
-                draw_leg(pixmap, li, true, false);
+                draw_leg(pixmap, li, true);
             }
         }
     }
@@ -3654,7 +3850,7 @@ impl RigRenderer {
         } else if let (Some(furnish), Some(ref p)) = (profile.furnish, &fur_path) {
             if let Some(mut mask) = Mask::new(pixmap.width(), pixmap.height()) {
                 mask.fill_path(p, FillRule::Winding, true, xf);
-                self.draw_schnauzer_coat(pixmap, &rig, pose, &profile, furnish, xf, &mask);
+                self.draw_schnauzer_coat(pixmap, &rig, pose, &profile, furnish, scale, xf, &mask);
                 self.draw_lit_shading(pixmap, scale, xf, &mask);
             }
         }
@@ -4479,15 +4675,15 @@ pub fn render_schnauzer_qa_angles(dir: &Path) -> Result<(), String> {
     }
     lr_pm.save_png(dir.join("qa_10_lr_symmetry.png")).map_err(|e| e.to_string())?;
 
-    // 4x3 diagonal-downward walk leg depth & occlusion check (±45°, -30°, -60°, Run -45°)
-    let mut dd_pm = Pixmap::new(cw3 * 4, ch3 * 3).ok_or_else(|| "failed to allocate qa_11_diag_down_walk".to_string())?;
+    // 4x4 diagonal-downward walk leg depth & occlusion check (8 full phases of Walk -45°, plus +45°, -25°, ±35°)
+    let mut dd_pm = Pixmap::new(cw3 * 4, ch3 * 4).ok_or_else(|| "failed to allocate qa_11_diag_down_walk".to_string())?;
     dd_pm.fill(Color::from_rgba8(236, 238, 242, 255));
     let mut dd_grid = PathBuilder::new();
     for c in 1..4 {
         dd_grid.move_to(c as f32 * cw3 as f32, 0.0);
-        dd_grid.line_to(c as f32 * cw3 as f32, (ch3 * 3) as f32);
+        dd_grid.line_to(c as f32 * cw3 as f32, (ch3 * 4) as f32);
     }
-    for r in 1..3 {
+    for r in 1..4 {
         dd_grid.move_to(0.0, r as f32 * ch3 as f32);
         dd_grid.line_to((cw3 * 4) as f32, r as f32 * ch3 as f32);
     }
@@ -4495,18 +4691,22 @@ pub fn render_schnauzer_qa_angles(dir: &Path) -> Result<(), String> {
         dd_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
     }
     let dd_items: &[(ClipId, f32, f32)] = &[
-        (ClipId::Walk, 0.00, -45.0),
-        (ClipId::Walk, 0.25, -45.0),
-        (ClipId::Walk, 0.50, -45.0),
-        (ClipId::Walk, 0.75, -45.0),
-        (ClipId::Walk, 0.00, 45.0),
-        (ClipId::Walk, 0.25, 45.0),
-        (ClipId::Walk, 0.50, 45.0),
-        (ClipId::Walk, 0.75, 45.0),
-        (ClipId::Walk, 0.65, -25.0),
-        (ClipId::Walk, 0.15, 25.0),
-        (ClipId::Walk, 0.25, -35.0),
-        (ClipId::Walk, 0.75, 35.0),
+        (ClipId::Walk, 0.000, -45.0),
+        (ClipId::Walk, 0.125, -45.0),
+        (ClipId::Walk, 0.250, -45.0),
+        (ClipId::Walk, 0.375, -45.0),
+        (ClipId::Walk, 0.500, -45.0),
+        (ClipId::Walk, 0.625, -45.0),
+        (ClipId::Walk, 0.750, -45.0),
+        (ClipId::Walk, 0.875, -45.0),
+        (ClipId::Walk, 0.250, 45.0),
+        (ClipId::Walk, 0.750, 45.0),
+        (ClipId::Walk, 0.650, -25.0),
+        (ClipId::Walk, 0.250, -25.0),
+        (ClipId::Walk, 0.150, -35.0),
+        (ClipId::Walk, 0.650, -35.0),
+        (ClipId::Walk, 0.150, 35.0),
+        (ClipId::Walk, 0.650, 35.0),
     ];
     for (idx, (clip, phase, yaw_deg)) in dd_items.iter().enumerate() {
         let col = (idx % 4) as f32;
@@ -4519,6 +4719,92 @@ pub fn render_schnauzer_qa_angles(dir: &Path) -> Result<(), String> {
         renderer.render_at(&mut dd_pm, &pose, PetId::Schnauzer, cx, cy, 2.35, false);
     }
     dd_pm.save_png(dir.join("qa_11_diag_down_walk.png")).map_err(|e| e.to_string())?;
+
+    // 4x3 regression verification sheet covering all 6 user-reported scenarios
+    let mut sx_pm = Pixmap::new(cw3 * 4, ch3 * 3).ok_or_else(|| "failed to allocate qa_12_six_fixes".to_string())?;
+    sx_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut sx_grid = PathBuilder::new();
+    for c in 1..4 {
+        sx_grid.move_to(c as f32 * cw3 as f32, 0.0);
+        sx_grid.line_to(c as f32 * cw3 as f32, (ch3 * 3) as f32);
+    }
+    for r in 1..3 {
+        sx_grid.move_to(0.0, r as f32 * ch3 as f32);
+        sx_grid.line_to((cw3 * 4) as f32, r as f32 * ch3 as f32);
+    }
+    if let Some(gp) = sx_grid.finish() {
+        sx_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let sx_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Sit, 0.25, -20.0),
+        (ClipId::Sit, 0.25, -45.0),
+        (ClipId::Sit, 0.25, -55.0),
+        (ClipId::Sit, 0.25, 0.0),
+        (ClipId::Sploot, 0.25, -50.0),
+        (ClipId::Sploot, 0.75, -58.0),
+        (ClipId::Sleep, 0.25, -45.0),
+        (ClipId::Sleep, 0.25, -90.0),
+        (ClipId::ScratchBeg, 0.26, -35.0),
+        (ClipId::ScratchBeg, 0.35, 45.0),
+        (ClipId::PlayBow, 0.25, -45.0),
+        (ClipId::DogStretch, 0.50, -45.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in sx_items.iter().enumerate() {
+        let col = (idx % 4) as f32;
+        let row = (idx / 4) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut sx_pm, &pose, PetId::Schnauzer, cx, cy, 2.45, false);
+    }
+    sx_pm.save_png(dir.join("qa_12_six_fixes.png")).map_err(|e| e.to_string())?;
+
+    // 4x4 diagonal-upward walk leg separation & away-view occlusion check (8 full phases of Walk -135°, plus +135°, -155°, ±120°)
+    let mut du_pm = Pixmap::new(cw3 * 4, ch3 * 4).ok_or_else(|| "failed to allocate qa_13_diag_up_walk".to_string())?;
+    du_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut du_grid = PathBuilder::new();
+    for c in 1..4 {
+        du_grid.move_to(c as f32 * cw3 as f32, 0.0);
+        du_grid.line_to(c as f32 * cw3 as f32, (ch3 * 4) as f32);
+    }
+    for r in 1..4 {
+        du_grid.move_to(0.0, r as f32 * ch3 as f32);
+        du_grid.line_to((cw3 * 4) as f32, r as f32 * ch3 as f32);
+    }
+    if let Some(gp) = du_grid.finish() {
+        du_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let du_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Walk, 0.000, -135.0),
+        (ClipId::Walk, 0.125, -135.0),
+        (ClipId::Walk, 0.250, -135.0),
+        (ClipId::Walk, 0.375, -135.0),
+        (ClipId::Walk, 0.500, -135.0),
+        (ClipId::Walk, 0.625, -135.0),
+        (ClipId::Walk, 0.750, -135.0),
+        (ClipId::Walk, 0.875, -135.0),
+        (ClipId::Walk, 0.250, 135.0),
+        (ClipId::Walk, 0.750, 135.0),
+        (ClipId::Walk, 0.250, -155.0),
+        (ClipId::Walk, 0.750, -155.0),
+        (ClipId::Walk, 0.150, -120.0),
+        (ClipId::Walk, 0.650, -120.0),
+        (ClipId::Walk, 0.150, 120.0),
+        (ClipId::Walk, 0.650, 120.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in du_items.iter().enumerate() {
+        let col = (idx % 4) as f32;
+        let row = (idx / 4) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut du_pm, &pose, PetId::Schnauzer, cx, cy, 2.35, false);
+    }
+    du_pm.save_png(dir.join("qa_13_diag_up_walk.png")).map_err(|e| e.to_string())?;
 
     // 2x2 showcase of the Schnauzer holding her coral-orange holey ball cleanly in her mouth
     let mut mp_pm = Pixmap::new(520, 480).ok_or_else(|| "failed to allocate qa_mouth_ball".to_string())?;
@@ -4907,6 +5193,97 @@ mod tests {
             union > 1000 && ratio < 0.01,
             "left/right profile head silhouette mismatch too high: {mismatch}/{union} ({:.2}%)",
             ratio * 100.0
+        );
+    }
+
+    #[test]
+    fn schnauzer_scratch_beg_has_zero_ground_impact_and_no_dark_belly_blob() {
+        for i in 0..40 {
+            let phase = i as f32 / 40.0;
+            let pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::ScratchBeg, phase, -35.0 * DEG);
+            assert_eq!(pose.fx.impact_l, 0.0, "ScratchBeg phase {phase:.3} emitted ground impact_l={}", pose.fx.impact_l);
+            assert_eq!(pose.fx.impact_r, 0.0, "ScratchBeg phase {phase:.3} emitted ground impact_r={}", pose.fx.impact_r);
+        }
+        // Verify no raw dark black blob directly below belly across key viewing angles
+        let mut r = RigRenderer::new();
+        let mut pm = Pixmap::new(260, 260).unwrap();
+        for &yaw_deg in &[0.0f32, -35.0, 45.0] {
+            let yaw = yaw_deg * DEG;
+            for &phase in &[0.26f32, 0.35, 0.52] {
+                let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::ScratchBeg, phase, yaw);
+                pose.root.yaw += yaw;
+                r.render_frame(&mut pm, &pose, PetId::Schnauzer, 130.0, 196.0, 2.0, false);
+                let data = pm.data();
+                let very_dark = (140..220usize)
+                    .flat_map(|y| (90..170usize).map(move |x| (x, y)))
+                    .filter(|&(x, y)| {
+                        let o = (y * 260 + x) * 4;
+                        data[o + 3] > 230 && data[o] < 55 && data[o + 1] < 55 && data[o + 2] < 58
+                    })
+                    .count();
+                assert!(
+                    very_dark < 60,
+                    "ScratchBeg yaw={yaw_deg} ph={phase:.2} has {very_dark} very-dark pixels under belly"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn schnauzer_diagonal_walk_is_mirror_symmetric() {
+        let mut r = RigRenderer::new();
+        let mut pm_l = Pixmap::new(260, 260).unwrap();
+        let mut pm_r = Pixmap::new(260, 260).unwrap();
+        let mut p_l = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Walk, 0.25, -45.0 * DEG);
+        p_l.root.yaw += -45.0 * DEG;
+        let mut p_r = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Walk, 0.25, 45.0 * DEG);
+        p_r.root.yaw += 45.0 * DEG;
+        // Walk cycle alternates left/right legs; align opposite half-cycle phase (0.25 vs 0.75) for true bilateral symmetry
+        let mut p_r_mirror = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Walk, 0.75, 45.0 * DEG);
+        p_r_mirror.root.yaw += 45.0 * DEG;
+        p_r_mirror.head.yaw = -p_l.head.yaw;
+        p_r_mirror.head.roll = -p_l.head.roll;
+        p_r_mirror.tail.side = -p_l.tail.side;
+        p_r_mirror.tail.curl_side = -p_l.tail.curl_side;
+        p_r_mirror.pelvis.x = -p_l.pelvis.x;
+        let _ = p_r;
+        r.render_frame(&mut pm_l, &p_l, PetId::Schnauzer, 130.0, 196.0, 2.0, false);
+        r.render_frame(&mut pm_r, &p_r_mirror, PetId::Schnauzer, 130.0, 196.0, 2.0, false);
+        let dl = pm_l.data();
+        let dr = pm_r.data();
+        let mut mismatch = 0usize;
+        let mut union = 0usize;
+        let mut lum_diff_sum = 0.0f64;
+        let mut overlap = 0usize;
+        for y in 95..225usize {
+            for x in 0..260usize {
+                let ol = (y * 260 + x) * 4;
+                let or_ = (y * 260 + (259 - x)) * 4;
+                let al = dl[ol + 3] > 180;
+                let ar = dr[or_ + 3] > 180;
+                if al || ar {
+                    union += 1;
+                    if al != ar {
+                        mismatch += 1;
+                    } else {
+                        let ll = 0.299 * dl[ol] as f64 + 0.587 * dl[ol + 1] as f64 + 0.114 * dl[ol + 2] as f64;
+                        let lr = 0.299 * dr[or_] as f64 + 0.587 * dr[or_ + 1] as f64 + 0.114 * dr[or_ + 2] as f64;
+                        lum_diff_sum += (ll - lr).abs();
+                        overlap += 1;
+                    }
+                }
+            }
+        }
+        let ratio = mismatch as f32 / union.max(1) as f32;
+        let mean_lum_diff = lum_diff_sum / overlap.max(1) as f64;
+        assert!(
+            union > 1500 && ratio < 0.08,
+            "diagonal walk silhouette mismatch too high: {mismatch}/{union} ({:.2}%)",
+            ratio * 100.0
+        );
+        assert!(
+            mean_lum_diff < 18.0,
+            "diagonal walk coat brightness asymmetry too high: mean_lum_diff={mean_lum_diff:.2}"
         );
     }
 }

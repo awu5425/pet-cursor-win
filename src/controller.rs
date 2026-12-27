@@ -3028,11 +3028,20 @@ impl PetController {
         if self.clip == ClipId::Idle && self.gait != ClipId::Idle {
             let is_run = self.gait == ClipId::Run;
             let info = if is_run { &self.gait_run } else { &self.gait_walk };
+            let eff_stride = if self.pet.is_dog() && !is_run {
+                crate::pose::DOG_WALK_STRIDE
+            } else {
+                info.stride
+            };
             let max_rate = if is_run { RUN_RATE } else { WALK_RATE };
             let ease = if is_run { EASE_RUN } else { EASE_WALK };
-            let max_st = mix(STRETCH_0, STRETCH_1, d.powi(4));
-            stretch = (self.speed_sm / (info.stride * ease)).clamp(1.0, max_st);
-            let mut rate = (if fwd_v.abs() > 0.4 * sp_mag { fwd_v } else { 0.0 }) / (info.stride * stretch);
+            let max_st = if self.pet.is_dog() && !is_run {
+                1.18
+            } else {
+                mix(STRETCH_0, STRETCH_1, d.powi(4))
+            };
+            stretch = (self.speed_sm / (eff_stride * ease)).clamp(1.0, max_st);
+            let mut rate = (if fwd_v.abs() > 0.4 * sp_mag { fwd_v } else { 0.0 }) / (eff_stride * stretch);
             let dq = max_rate * 1.02;
             let bq = if is_run { ss(1.0, 1.25, rate.abs() / dq) } else { 0.0 };
             if is_run && bq > 0.0 {
@@ -3073,7 +3082,14 @@ impl PetController {
             } else {
                 let mut p = sample_clip_for(self.pet, self.gait, self.gait_t, self.yaw);
                 if stretch > 1.0 {
-                    let mid = if self.gait == ClipId::Run { &self.gait_run.mid } else { &self.gait_walk.mid };
+                    let dog_walk_mids = [18.5f32, 18.5, -18.0, -18.0];
+                    let mid = if self.gait == ClipId::Run {
+                        &self.gait_run.mid
+                    } else if self.pet.is_dog() {
+                        &dog_walk_mids
+                    } else {
+                        &self.gait_walk.mid
+                    };
                     for leg in 0..4 {
                         let lp = p.leg_mut(leg);
                         lp.z = mid[leg] + (lp.z - mid[leg]) * stretch;

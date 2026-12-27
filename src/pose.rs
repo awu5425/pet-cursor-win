@@ -8,6 +8,7 @@ pub const PAW_HIT: f32 = 0.4;
 pub const PAW_REACH_X: f32 = 5.0;
 pub const PAW_REACH_Z: f32 = 40.0;
 pub const WALK_STRIDE: f32 = 40.0;
+pub const DOG_WALK_STRIDE: f32 = 26.0;
 pub const WALK_DUTY: f32 = 0.62;
 pub const RUN_STRIDE: f32 = 100.0;
 pub const RUN_DUTY: f32 = 0.27;
@@ -1157,6 +1158,15 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tail.curl_side = 32.0 * DEG * sin_t(5.0 * q - 0.1);
         }
         ClipId::Walk => {
+            let phases = [(2usize, 0.0f32, false, 1.0f32), (0, 0.25, true, 1.0), (3, 0.5, false, -1.0), (1, 0.75, true, -1.0)];
+            for (idx, off, front, side) in phases {
+                let (z, y, curl, swing) = gait_step(q - off, DOG_WALK_STRIDE, WALK_DUTY, if front { 9.5 } else { 8.0 });
+                let leg = p.leg_mut(idx);
+                leg.z = (if front { 18.5 } else { -18.0 }) + z;
+                leg.y = y;
+                leg.curl = 0.75 * curl;
+                leg.x = side * (10.2 - 1.0 * swing);
+            }
             p.root.y += 1.6 * sin_t(2.0 * q).abs();
             p.tail.lift = 74.0 * DEG;
             p.tail.curl_up = 10.0 * DEG;
@@ -1662,7 +1672,7 @@ pub fn sample_clip(clip: ClipId, raw_t: f32, heading_yaw: f32) -> PetPose {
             p.ear_l = EarPose { pitch: 12.0 * DEG, splay: 6.0 * DEG };
             p.ear_r = EarPose { pitch: 12.0 * DEG, splay: 6.0 * DEG };
             p.eyes.open = 1.0;
-            p.fx.impact_l = bump(sub, 0.52, 0.14);
+            p.fx.impact_l = 0.0;
             p.fx.phase = sub;
             p
         }
@@ -2094,5 +2104,28 @@ mod tests {
             "expected > 100 deg Sit tail wag span, got {:.1} deg",
             (max_side - min_side) / DEG
         );
+    }
+
+    #[test]
+    fn schnauzer_walk_front_and_hind_legs_never_crossover_even_at_max_stretch() {
+        let mids = [18.5f32, 18.5, -18.0, -18.0];
+        for i in 0..72 {
+            let q = i as f32 / 72.0;
+            let p = sample_clip_for(PetId::Schnauzer, ClipId::Walk, q, -45.0 * DEG);
+            let gap_l = p.leg_fl.z - p.leg_bl.z;
+            let gap_r = p.leg_fr.z - p.leg_br.z;
+            assert!(gap_l >= 19.5, "phase {q:.3} stretch=1.0 FL-BL gap too small: {gap_l:.2}");
+            assert!(gap_r >= 19.5, "phase {q:.3} stretch=1.0 FR-BR gap too small: {gap_r:.2}");
+
+            let mut ps = p;
+            for leg in 0..4 {
+                let lp = ps.leg_mut(leg);
+                lp.z = mids[leg] + (lp.z - mids[leg]) * 1.18;
+            }
+            let sgap_l = ps.leg_fl.z - ps.leg_bl.z;
+            let sgap_r = ps.leg_fr.z - ps.leg_br.z;
+            assert!(sgap_l >= 17.0, "phase {q:.3} stretch=1.18 FL-BL gap too small: {sgap_l:.2}");
+            assert!(sgap_r >= 17.0, "phase {q:.3} stretch=1.18 FR-BR gap too small: {sgap_r:.2}");
+        }
     }
 }

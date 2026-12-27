@@ -948,15 +948,13 @@ impl PetController {
         self.clamp_origin_in_screen();
     }
 
-    fn clamp_origin_in_screen(&mut self) -> bool {
+    fn clamp_screen_xy(&self, sx: f32, sy: f32) -> (f32, f32) {
         let Some(b) = self.screen_bounds else {
-            return false;
+            return (sx, sy);
         };
-        let pad_x = 44.0 * self.scale;
+        let pad_x = 40.0 * self.scale;
         let pad_top = 66.0 * self.scale;
         let pad_bottom = 26.0 * self.scale;
-        let sx = self.hq_x(self.ox);
-        let sy = self.jq_y(self.oz);
         let min_x = b.left + pad_x;
         let max_x = (b.right - pad_x).max(min_x);
         let min_y = b.top + pad_top;
@@ -975,6 +973,16 @@ impl PetController {
         if b.clamp_bottom && ny > max_y {
             ny = max_y;
         }
+        (nx, ny)
+    }
+
+    fn clamp_origin_in_screen(&mut self) -> bool {
+        if self.screen_bounds.is_none() {
+            return false;
+        }
+        let sx = self.hq_x(self.ox);
+        let sy = self.jq_y(self.oz);
+        let (nx, ny) = self.clamp_screen_xy(sx, sy);
         if (nx - sx).abs() > 1e-3 || (ny - sy).abs() > 1e-3 {
             self.ox = self.pq(nx);
             self.oz = self.oq(ny);
@@ -1835,20 +1843,65 @@ impl PetController {
 
     fn comfy_idle_yaw(&self) -> f32 {
         let t = wrap_angle(self.yaw);
-        if t > -1.35 && t < -0.5 {
+        let qx = self.pq(self.ptr_x);
+        let qz = self.oq(self.ptr_y);
+        let is_clear = |u: f32| -> bool {
+            if self.screen_bounds.is_none() {
+                return true;
+            }
+            let cx = self.hq_x(qx - REACH * u.sin());
+            let cy = self.jq_y(qz - REACH * u.cos());
+            let (nx, ny) = self.clamp_screen_xy(cx, cy);
+            (nx - cx).abs() <= 0.5 && (ny - cy).abs() <= 0.5
+        };
+
+        // Fast path: already in canonical upper-right-of-cursor pose and unobstructed.
+        if t > -1.35 && t < -0.5 && is_clear(t) {
             return t;
         }
-        let mut best_y = t;
+
+        // Tier 1: canonical right-of-cursor range fits (open desktop & left edge).
+        let canonical_fits = (-20..=20).any(|d| {
+            let u = d as f32 * PI / 20.0;
+            u >= -1.35 && u <= -0.5 && is_clear(u)
+        });
+        if canonical_fits {
+            let mut best_y = t;
+            let mut best_cost = 1e9f32;
+            for d in -20..=20 {
+                let u = d as f32 * PI / 20.0;
+                if !is_clear(u) {
+                    continue;
+                }
+                let cost = wrap_angle(u - t).abs() + 3.0 * wrap_angle(u - u.clamp(-1.1, -0.75)).abs();
+                if cost < best_cost {
+                    best_cost = cost;
+                    best_y = u;
+                }
+            }
+            return best_y;
+        }
+
+        // Tier 2: canonical right-of-cursor is blocked (e.g., right edge or near top/bottom).
+        // Keep current front-ish clear angle to avoid fidgeting.
+        if t > 0.45 && t < 1.65 && is_clear(t) {
+            return t;
+        }
+        let mut best_y = None;
         let mut best_cost = 1e9f32;
         for d in -20..=20 {
             let u = d as f32 * PI / 20.0;
-            let cost = wrap_angle(u - t).abs() + 3.0 * wrap_angle(u - u.clamp(-1.1, -0.75)).abs();
+            if !is_clear(u) {
+                continue;
+            }
+            let cost = wrap_angle(u - t).abs() + 3.0 * wrap_angle(u - u.clamp(0.75, 1.35)).abs();
             if cost < best_cost {
                 best_cost = cost;
-                best_y = u;
+                best_y = Some(u);
             }
         }
-        best_y
+        // Tier 3: no REACH spot around cursor fits (flush top/bottom/corner) -> stay facing cursor.
+        best_y.unwrap_or(t)
     }
 
     /// Ground-plane follow + backward/sidestep avoidance.
@@ -1972,6 +2025,7 @@ impl PetController {
         self.vel_z = (self.oz - rz0) / t;
         if clamped && self.vel_x.hypot(self.vel_z) < 15.0 {
             self.dash = None;
+            self.turn_to = None;
         }
     }
 
@@ -2762,7 +2816,10 @@ impl PetController {
             }
         }
         if calm_idle && self.turn_to.is_none() && self.meow.as_ref().is_some_and(|m| m.t < 0.5) && self.yaw.cos() < 0.45 {
-            self.turn_to = Some((self.comfy_idle_yaw(), 330.0 / REACH));
+            let cyaw = self.comfy_idle_yaw();
+            if wrap_angle(cyaw - self.yaw).abs() > 0.25 {
+                self.turn_to = Some((cyaw, 330.0 / REACH));
+            }
         }
         if let Some((to, _)) = self.turn_to {
             if wrap_angle(to - self.yaw).abs() < 0.03 || self.swat.is_some() {
@@ -4605,7 +4662,7 @@ mod tests {
             for _ in 0..80 {
                 let f = ctrl.step(0.016, false);
                 assert!(
-                    f.x >= 44.0 - 0.5 && f.x <= 1920.0 - 44.0 + 0.5,
+                    f.x >= 40.0 - 0.5 && f.x <= 1920.0 - 40.0 + 0.5,
                     "pet x={} escaped horizontal bounds for cursor ({tx}, {ty})",
                     f.x
                 );
@@ -4613,6 +4670,62 @@ mod tests {
                     f.y >= 66.0 - 0.5 && f.y <= 1080.0 - 26.0 + 0.5,
                     "pet y={} escaped vertical bounds for cursor ({tx}, {ty})",
                     f.y
+                );
+            }
+        }
+
+        // Verify pet settles calmly into a non-Idle rest pose (no turn_to/Walk loop) on every edge and corner.
+        let settle_targets = [
+            (0.0, 540.0),
+            (1919.0, 540.0),
+            (960.0, 0.0),
+            (960.0, 1079.0),
+            (0.0, 0.0),
+            (1919.0, 0.0),
+            (1919.0, 1079.0),
+        ];
+        for &(tx, ty) in &settle_targets {
+            let mut c = PetController::new(960.0, 540.0, 1.0);
+            c.set_screen_bounds(bounds);
+            c.pointer_move(tx, ty, c.now_ms());
+            let mut last = c.step(0.016, false);
+            for _ in 0..220 {
+                last = c.step(0.016, false);
+                assert!(
+                    last.x >= 40.0 - 0.5 && last.x <= 1920.0 - 40.0 + 0.5,
+                    "pet x={} escaped horizontal bounds for edge ({tx}, {ty})",
+                    last.x
+                );
+                assert!(
+                    last.y >= 66.0 - 0.5 && last.y <= 1080.0 - 26.0 + 0.5,
+                    "pet y={} escaped vertical bounds for edge ({tx}, {ty})",
+                    last.y
+                );
+            }
+            assert!(
+                c.turn_to.is_none(),
+                "turn_to should clear at edge ({tx}, {ty}) (x={}, y={}, yaw={})",
+                last.x,
+                last.y,
+                last.yaw
+            );
+            assert_eq!(
+                c.gait,
+                ClipId::Idle,
+                "gait should be Idle at edge ({tx}, {ty})"
+            );
+            assert_ne!(
+                c.clip,
+                ClipId::Idle,
+                "pet should settle into Sit/Sleep instead of looping at edge ({tx}, {ty}) (yaw={})",
+                last.yaw
+            );
+            if tx == 1919.0 && ty == 540.0 {
+                assert!(
+                    last.x <= 1920.0 - 40.0 + 0.5 && last.yaw > 0.3,
+                    "at right edge pet should mirror to left of cursor facing right (x={}, yaw={})",
+                    last.x,
+                    last.yaw
                 );
             }
         }

@@ -1151,10 +1151,10 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.head.yaw *= 0.45;
             p.head.roll += 15.0 * DEG * bump(q, 0.50, 0.30);
             p.tongue = 0.0;
-            p.tail.lift = 62.0 * DEG;
-            p.tail.curl_up = 10.0 * DEG;
-            p.tail.side = 56.0 * DEG * sin_t(6.0 * q);
-            p.tail.curl_side = 28.0 * DEG * sin_t(6.0 * q - 0.1);
+            p.tail.lift = 28.0 * DEG;
+            p.tail.curl_up = 14.0 * DEG;
+            p.tail.side = 72.0 * DEG * sin_t(5.0 * q);
+            p.tail.curl_side = 32.0 * DEG * sin_t(5.0 * q - 0.1);
         }
         ClipId::Walk => {
             p.root.y += 1.6 * sin_t(2.0 * q).abs();
@@ -1163,6 +1163,8 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tail.side = 64.0 * DEG * sin_t(4.0 * q);
             p.pelvis.x += 1.4 * sin_t(4.0 * q);
             p.tongue = 0.0;
+            p.ear_l.pitch += 14.0 * DEG * (0.5 + 0.5 * cos_t(2.0 * q - 0.55));
+            p.ear_r.pitch += 14.0 * DEG * (0.5 + 0.5 * cos_t(2.0 * q - 0.62));
         }
         ClipId::Run => {
             p.root.y += 1.6 * sin_t(2.0 * q).abs();
@@ -1171,6 +1173,8 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tail.side = 64.0 * DEG * sin_t(4.0 * q);
             p.pelvis.x += 1.4 * sin_t(4.0 * q);
             p.tongue = 0.45;
+            p.ear_l.pitch = 4.0 * DEG + 34.0 * DEG * (0.5 + 0.5 * cos_t(q - 0.58));
+            p.ear_r.pitch = 4.0 * DEG + 34.0 * DEG * (0.5 + 0.5 * cos_t(q - 0.64));
         }
         ClipId::Purr360 => {
             p.tail.lift = 78.0 * DEG;
@@ -1186,9 +1190,27 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tail.side = 58.0 * DEG * sin_t(5.0 * q);
         }
         ClipId::Sploot => {
-            p.tail.lift = 24.0 * DEG;
-            p.tail.side = 16.0 * DEG * sin_t(2.0 * q);
+            let br = 0.5 - 0.5 * cos_t(q);
+            p.chest.y += 0.9 * br;
+            p.pelvis.y += 0.6 * br;
+            p.tail.lift = 42.0 * DEG + 4.0 * DEG * br;
+            p.tail.curl_up = 8.0 * DEG;
+            p.tail.curl_side = 10.0 * DEG;
+            p.tail.side = 18.0 * DEG * sin_t(2.0 * q);
             p.tongue = 0.0;
+        }
+        ClipId::Sleep => {
+            let br = 0.5 - 0.5 * cos_t(q);
+            p.root.squash = 1.0 + 0.025 * br;
+            p.chest.y += 1.2 * br;
+            p.pelvis.y += 0.8 * br;
+            let tw = bump(q, 0.70, 0.035) + 0.7 * bump(q, 0.77, 0.035);
+            p.ear_l.splay += 14.0 * DEG * tw;
+            p.ear_l.pitch += 8.0 * DEG * tw;
+            p.tail.lift = 52.0 * DEG + 5.0 * DEG * br;
+            p.tail.curl_up = 8.0 * DEG;
+            p.tail.curl_side = 10.0 * DEG;
+            p.tail.side = 18.0 * DEG + 8.0 * DEG * sin_t(q);
         }
         ClipId::ScratchBeg => {
             p.tail.lift = 78.0 * DEG;
@@ -1212,17 +1234,18 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
         }
         ClipId::Pant => {
             p.head.yaw *= 0.45;
-            p.tail.lift = 60.0 * DEG;
-            p.tail.curl_up = 10.0 * DEG;
-            p.tail.side = 34.0 * DEG * sin_t(2.0 * q);
+            p.tail.lift = 28.0 * DEG;
+            p.tail.curl_up = 14.0 * DEG;
+            p.tail.side = 56.0 * DEG * sin_t(3.0 * q);
         }
         ClipId::HeadTilt => {
-            p.tail.lift = 66.0 * DEG;
-            p.tail.curl_up = 12.0 * DEG;
-            p.tail.side = 42.0 * DEG * sin_t(3.0 * q);
+            p.tail.lift = 30.0 * DEG;
+            p.tail.curl_up = 14.0 * DEG;
+            p.tail.side = 60.0 * DEG * sin_t(3.0 * q);
             p.tongue = 0.0;
             p.leg_fl.x += 2.2;
             p.leg_fr.x -= 2.2;
+            p.ear_l.pitch += 10.0 * DEG * bump(q, 0.50, 0.35);
         }
         ClipId::EarScratch => {
             p.tail.lift = 46.0 * DEG;
@@ -1242,8 +1265,9 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tongue = 0.45;
         }
         ClipId::IconLeap => {
-            p.ear_l.pitch += 14.0 * DEG;
-            p.ear_r.pitch += 14.0 * DEG;
+            let air = (PI * q).sin().max(0.0);
+            p.ear_l.pitch += 34.0 * DEG * air;
+            p.ear_r.pitch += 34.0 * DEG * air;
             p.tail.lift = 82.0 * DEG;
             p.tail.curl_up = 12.0 * DEG;
             p.tail.side = 46.0 * DEG * sin_t(3.0 * q);
@@ -1254,6 +1278,17 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tail.lift = 78.0 * DEG;
             p.tail.curl_up = 12.0 * DEG;
             p.tail.side = 48.0 * DEG * sin_t(4.0 * q);
+        }
+        ClipId::MidAirCatch => {
+            let air = (PI * q).sin().max(0.0).powf(0.8);
+            p.ear_l.pitch += 32.0 * DEG * air;
+            p.ear_r.pitch += 32.0 * DEG * air;
+        }
+        ClipId::LieDown => {
+            p.tail.lift = mix(62.0 * DEG, 52.0 * DEG, q);
+            p.tail.curl_up = 8.0 * DEG;
+            p.tail.curl_side = 10.0 * DEG;
+            p.tail.side = mix(0.0, 18.0 * DEG, q);
         }
         _ => {}
     }
@@ -1743,8 +1778,8 @@ pub fn sample_clip(clip: ClipId, raw_t: f32, heading_yaw: f32) -> PetPose {
             p.leg_br = LegPose { x: -10.0, y: 0.0, z: mix(-17.0, -21.5, w), curl: 0.0 };
             p.tail.lift = mix(50.0 * DEG, 86.0 * DEG, w);
             p.tail.curl_up = 12.0 * DEG;
-            p.eyes.open = 1.0 - 0.85 * w;
-            p.eyes.happy = 0.45 * w;
+            p.eyes.open = 1.0 - 0.80 * w;
+            p.eyes.happy = 0.90 * w;
             p.tongue = 0.35 * bump(q, 0.55, 0.25);
             p
         }
@@ -2003,5 +2038,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn schnauzer_run_ear_flaps_bounce_across_stride() {
+        let mut min_p = f32::INFINITY;
+        let mut max_p = f32::NEG_INFINITY;
+        for i in 0..=20 {
+            let q = i as f32 / 20.0;
+            let p = sample_clip_for(PetId::Schnauzer, ClipId::Run, q, -25.0 * DEG);
+            assert!(p.ear_l.pitch.is_finite() && p.ear_r.pitch.is_finite());
+            min_p = min_p.min(p.ear_l.pitch);
+            max_p = max_p.max(p.ear_l.pitch);
+        }
+        assert!(
+            max_p - min_p > 20.0 * DEG,
+            "expected > 20 deg ear bounce during Run, got {:.2} deg",
+            (max_p - min_p) / DEG
+        );
+    }
+
+    #[test]
+    fn schnauzer_sleep_tail_stays_visible_not_tucked() {
+        for clip in [ClipId::Sleep, ClipId::Sploot] {
+            for i in 0..=8 {
+                let q = i as f32 / 8.0;
+                let p = sample_clip_for(PetId::Schnauzer, clip, q, -45.0 * DEG);
+                assert!(
+                    p.tail.lift >= 38.0 * DEG,
+                    "{clip:?} at {q} tail.lift too low: {:.1} deg",
+                    p.tail.lift / DEG
+                );
+                assert!(
+                    p.tail.curl_side.abs() < 30.0 * DEG,
+                    "{clip:?} at {q} tail curled away: {:.1} deg",
+                    p.tail.curl_side / DEG
+                );
+            }
+        }
+        let mut min_side = f32::INFINITY;
+        let mut max_side = f32::NEG_INFINITY;
+        for i in 0..=20 {
+            let q = i as f32 / 20.0;
+            let p = sample_clip_for(PetId::Schnauzer, ClipId::Sit, q, -45.0 * DEG);
+            assert!(
+                (15.0 * DEG..=45.0 * DEG).contains(&p.tail.lift),
+                "Sit at {q} tail.lift out of visible backward arc: {:.1} deg",
+                p.tail.lift / DEG
+            );
+            min_side = min_side.min(p.tail.side);
+            max_side = max_side.max(p.tail.side);
+        }
+        assert!(
+            max_side - min_side > 100.0 * DEG,
+            "expected > 100 deg Sit tail wag span, got {:.1} deg",
+            (max_side - min_side) / DEG
+        );
     }
 }

@@ -632,6 +632,10 @@ pub struct PetController {
     peekaboo_target: Option<(f32, f32)>,
     peekaboo_dodges: u8,
     peekaboo_t: f32,
+    head_shake_t: f32,
+    ear_bounce_y: f32,
+    ear_bounce_v: f32,
+    prev_head_y: f32,
     desktop_icons: Vec<IconRect>,
     icon_interact_enabled: bool,
     icon_action: Option<IconActionState>,
@@ -784,6 +788,10 @@ impl PetController {
             peekaboo_target: None,
             peekaboo_dodges: 0,
             peekaboo_t: 0.0,
+            head_shake_t: 0.0,
+            ear_bounce_y: 0.0,
+            ear_bounce_v: 0.0,
+            prev_head_y: 0.0,
             desktop_icons: Vec::new(),
             icon_interact_enabled: true,
             icon_action: None,
@@ -2038,6 +2046,9 @@ impl PetController {
                     self.still_s = 0.0;
                     self.still_px = (self.ptr_x, self.ptr_y);
                     self.still_deadzone = 0.0;
+                    if self.pet.is_dog() {
+                        self.head_shake_t = 0.55;
+                    }
                 }
             }
             ClipId::Sit | ClipId::LieDown | ClipId::Sleep | ClipId::Sploot => {
@@ -2869,6 +2880,9 @@ impl PetController {
                         self.gait = ClipId::Idle;
                         self.idle_t = 0.0;
                         self.still_s = 0.0;
+                        if self.pet.is_dog() {
+                            self.head_shake_t = 0.55;
+                        }
                     }
                 }
                 IconPhase::PawStretch { yaw } => {
@@ -3254,6 +3268,38 @@ impl PetController {
             pose.root.y += hop;
             pose.shadow_scale *= 1.0 - 0.012 * hop;
             pose.shadow_alpha *= 1.0 - 0.015 * hop;
+        }
+        if self.pet.is_dog() && self.head_shake_t > 0.0 {
+            self.head_shake_t = (self.head_shake_t - t).max(0.0);
+            let k = 1.0 - self.head_shake_t / 0.55;
+            let env = (PI * k).sin().max(0.0).powf(1.2);
+            let osc = (TAU * 3.0 * k).sin();
+            pose.head.roll += 15.0 * DEG * env * osc;
+            pose.head.yaw += 11.0 * DEG * env * osc;
+            pose.chest.roll += 4.5 * DEG * env * (TAU * 3.0 * k - 0.5).sin();
+            pose.ear_l.splay += 18.0 * DEG * env * (0.55 - 0.5 * osc);
+            pose.ear_r.splay += 18.0 * DEG * env * (0.55 + 0.5 * osc);
+            pose.ear_l.pitch += 16.0 * DEG * env * (0.45 - 0.55 * osc);
+            pose.ear_r.pitch += 16.0 * DEG * env * (0.45 + 0.55 * osc);
+            pose.eyes.open *= 1.0 - 0.75 * env;
+        }
+        if self.pet.is_dog() {
+            let head_y_now = pose.root.y + pose.head.y;
+            let vy = if self.prev_head_y == 0.0 {
+                0.0
+            } else {
+                ((head_y_now - self.prev_head_y) / t.max(1e-3)).clamp(-220.0, 220.0)
+            };
+            self.prev_head_y = head_y_now;
+            let target = (-vy * 0.0028 + hop * 0.025).clamp(-0.22, 0.72);
+            let dt_sub = t.min(0.05) * 0.5;
+            for _ in 0..2 {
+                let acc = (target - self.ear_bounce_y) * 190.0 - self.ear_bounce_v * 14.0;
+                self.ear_bounce_v += acc * dt_sub;
+                self.ear_bounce_y = (self.ear_bounce_y + self.ear_bounce_v * dt_sub).clamp(-0.22, 0.75);
+            }
+            pose.ear_l.pitch += self.ear_bounce_y;
+            pose.ear_r.pitch += self.ear_bounce_y;
         }
         self.apply_feet(&mut pose, t, active_paws, hop);
         pose.root.yaw += self.yaw;
@@ -4417,5 +4463,25 @@ mod tests {
             let _ = ctrl.step(0.016, false);
         }
         assert!(ctrl.icon_action.is_none());
+    }
+
+    #[test]
+    fn schnauzer_head_shake_fires_after_wake_and_decays_cleanly() {
+        let mut ctrl = PetController::new(500.0, 400.0, 1.0);
+        ctrl.set_pet(PetId::Schnauzer);
+        ctrl.switch_clip(ClipId::Sleep, 0.05, 0.0);
+        ctrl.wake(true);
+        let mut triggered = false;
+        let mut max_roll = 0.0f32;
+        for _ in 0..120 {
+            let f = ctrl.step(0.016, false);
+            if ctrl.head_shake_t > 0.0 {
+                triggered = true;
+                max_roll = max_roll.max(f.pose.head.roll.abs());
+            }
+        }
+        assert!(triggered, "head shake should trigger after Wake finishes");
+        assert!(max_roll > 0.08, "head shake should visibly roll the head (max_roll={max_roll})");
+        assert!(ctrl.head_shake_t <= 0.001, "head shake should decay cleanly to 0");
     }
 }

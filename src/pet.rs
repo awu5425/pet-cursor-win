@@ -28,7 +28,7 @@ impl PetId {
     pub const fn profile(self) -> PetProfile {
         match self {
             PetId::Schnauzer => PetProfile {
-                fur: [96, 99, 106],
+                fur: [122, 126, 134],
                 sticker: [246, 246, 243],
                 rim: [40, 40, 44],
                 eye: [34, 28, 26],
@@ -38,9 +38,9 @@ impl PetId {
                 stripe: None,
                 mouth: [164, 52, 68],
                 word: "WOOF",
-                head_scale: 0.96,
+                head_scale: 0.94,
                 head_pull: 0.85,
-                skull: [17.8, 15.2, 18.0],
+                skull: [18.8, 16.8, 15.8],
                 thigh: 11.0,
                 shin: 10.6,
                 upper: 10.2,
@@ -51,8 +51,8 @@ impl PetId {
                 tail_r1: 3.4,
                 outline: 3.1,
                 ear_melt: 2.2,
-                eye_az: 0.44,
-                eye_el: 0.16,
+                eye_az: 0.50,
+                eye_el: 0.24,
                 eye_r: 4.3,
                 eye_w: 0.95,
                 spin_el: 0.99,

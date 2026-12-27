@@ -2,8 +2,9 @@ use std::f32::consts::{PI, SQRT_2, TAU};
 use std::path::Path;
 
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Mask, Paint, Path as SkPath, PathBuilder, Pixmap, Stroke,
-    Transform,
+    BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient,
+    Mask, Paint, Path as SkPath, PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient,
+    SpreadMode, Stroke, Transform,
 };
 
 use crate::pet::{PetId, PetProfile};
@@ -448,7 +449,10 @@ fn solve_rig(pose: &PetPose, profile: &PetProfile) -> SolvedRig {
     let mut d = Vec3::new(e.x * slift, clift, e.z * slift);
     ca = v_rot(ca, Vec3::new(0.0, 1.0, 0.0), -aa.side);
     d = v_rot(d, Vec3::new(0.0, 1.0, 0.0), -aa.side);
-    let base_t = v_add(v_add(v_add(pelvis_l, i, -9.0 - up), e, -3.0 - 7.0 * up), back_l, 3.0 * (1.0 - up));
+    let mut base_t = v_add(v_add(v_add(pelvis_l, i, -9.0 - up), e, -3.0 - 7.0 * up), back_l, 3.0 * (1.0 - up));
+    if profile.tail_pom_r > 0.0 && up > 0.05 {
+        base_t = v_add(v_add(base_t, e, -2.8 * up), Vec3::new(0.0, 1.0, 0.0), 4.2 * up);
+    }
     ca = f.dir(ca);
     d = f.dir(d);
 
@@ -524,11 +528,13 @@ fn solve_rig(pose: &PetPose, profile: &PetProfile) -> SolvedRig {
     let spine_w = f.pt(v_lerp(v_lerp(pelvis_l, chest_l, 0.5), mid_l, 0.5));
 
     let (ear_l_base, ear_l_tip, ear_r_base, ear_r_tip) = if profile.folded_ears {
+        let ll = (pose.ear_l.pitch * 1.45 + pose.ear_l.splay * 0.40).clamp(-0.18, 1.15);
+        let lr = (pose.ear_r.pitch * 1.45 + pose.ear_r.splay * 0.40).clamp(-0.18, 1.15);
         (
-            hp_fn(10.6, 13.2, -1.8),
-            hp_fn(20.6, 12.4, 5.4),
-            hp_fn(-10.6, 13.2, -1.8),
-            hp_fn(-20.6, 12.4, 5.4),
+            hp_fn(10.4, 18.0 + ll * 1.4, 2.2),
+            hp_fn(14.2 + ll * 3.0, 12.2 + ll * 3.4, 7.6 + ll * 1.6),
+            hp_fn(-10.4, 18.0 + lr * 1.4, 2.2),
+            hp_fn(-(14.2 + lr * 3.0), 12.2 + lr * 3.4, 7.6 + lr * 1.6),
         )
     } else {
         let el_t = ear_slice(1.0, pose.ear_l.pitch, pose.ear_l.splay, 0.0);
@@ -638,6 +644,14 @@ pub struct RigRenderer {
     step: f32,
     sup_buf: [f32; N_DIR],
     mask_buf: Vec<u8>,
+    lit_cap: usize,
+    lit_n: Vec<f32>,
+    lit_h: Vec<f32>,
+    lit_w: Vec<f32>,
+    lit_ao: Vec<f32>,
+    lit_rim: Vec<f32>,
+    lit_tmp: Vec<f32>,
+    lit_pm: Option<Pixmap>,
 }
 
 impl RigRenderer {
@@ -671,6 +685,14 @@ impl RigRenderer {
             step: 1.0,
             sup_buf: [0.0; N_DIR],
             mask_buf: Vec::new(),
+            lit_cap: 0,
+            lit_n: Vec::new(),
+            lit_h: Vec::new(),
+            lit_w: Vec::new(),
+            lit_ao: Vec::new(),
+            lit_rim: Vec::new(),
+            lit_tmp: Vec::new(),
+            lit_pm: None,
         }
     }
 
@@ -888,44 +910,62 @@ impl RigRenderer {
         if profile.muzzle > 0.0 {
             let mz = profile.muzzle;
             // Slim brow shelf
-            push_aniso(self, PART_SKULL, rig.hp(6.8, 8.2, 15.0), rig.head_x, rig.head_y, rig.head_z, 5.2 * mz, 3.0 * mz, 5.4 * mz);
-            push_aniso(self, PART_SKULL, rig.hp(-6.8, 8.2, 15.0), rig.head_x, rig.head_y, rig.head_z, 5.2 * mz, 3.0 * mz, 5.4 * mz);
-            // Long horizontal forward muzzle bridge
-            push_aniso(self, PART_SKULL, rig.hp(0.0, -1.0, 21.5), rig.head_x, rig.head_y, rig.head_z, 9.6 * mz, 6.2 * mz, 10.6 * mz);
+            push_aniso(self, PART_SKULL, rig.hp(7.4, 9.8, 13.4), rig.head_x, rig.head_y, rig.head_z, 4.8 * mz, 2.4 * mz, 4.2 * mz);
+            push_aniso(self, PART_SKULL, rig.hp(-7.4, 9.8, 13.4), rig.head_x, rig.head_y, rig.head_z, 4.8 * mz, 2.4 * mz, 4.2 * mz);
+            // Proud boxy forward Schnauzer muzzle bridge (flat top ridge & crisp stop in front of eye)
+            push_aniso(self, PART_SKULL, rig.hp(0.0, -2.4, 19.8), rig.head_x, rig.head_y, rig.head_z, 7.8 * mz, 4.4 * mz, 9.2 * mz);
             // Plush mustache curtains
-            push_aniso(self, PART_SKULL, rig.hp(7.2, -6.4, 21.8), rig.head_x, rig.head_y, rig.head_z, 7.6 * mz, 8.2 * mz, 9.6 * mz);
-            push_aniso(self, PART_SKULL, rig.hp(-7.2, -6.4, 21.8), rig.head_x, rig.head_y, rig.head_z, 7.6 * mz, 8.2 * mz, 9.6 * mz);
-            // Flat-bottomed boxy beard block
-            push_aniso(self, PART_SKULL, rig.hp(0.0, -9.8, 20.5), rig.head_x, rig.head_y, rig.head_z, 10.6 * mz, 5.8 * mz, 10.6 * mz);
+            push_aniso(self, PART_SKULL, rig.hp(6.4, -7.2, 20.6), rig.head_x, rig.head_y, rig.head_z, 6.8 * mz, 6.8 * mz, 8.6 * mz);
+            push_aniso(self, PART_SKULL, rig.hp(-6.4, -7.2, 20.6), rig.head_x, rig.head_y, rig.head_z, 6.8 * mz, 6.8 * mz, 8.6 * mz);
+            // Deep boxy Schnauzer beard block
+            push_aniso(self, PART_SKULL, rig.hp(0.0, -10.8, 20.2), rig.head_x, rig.head_y, rig.head_z, 9.0 * mz, 5.2 * mz, 8.8 * mz);
         }
         self.spans.push(Span { part: PART_SKULL, a: sb, b: self.ells.len() - 1, rim: 2 });
 
-        // Ears (upright pointed cat ears OR semi-erect high-set folded V-ears for Schnauzer)
+        // Ears (upright pointed cat ears OR semi-perky high-set quadratic-Bezier folded V-ears for Schnauzer)
         for (part, side, ep) in [(PART_EAR_L, 1.0f32, pose.ear_l), (PART_EAR_R, -1.0f32, pose.ear_r)] {
             let eb = self.ells.len();
             let cnt = if hi { 12 } else { 6 };
             if profile.folded_ears {
+                let lift = (ep.pitch * 1.45 + ep.splay * 0.40).clamp(-0.18, 1.15);
                 for i in 0..cnt {
                     let t = i as f32 / (cnt - 1) as f32;
-                    let (lx, ly, lz) = if t < 0.52 {
-                        let u = t / 0.52;
+                    let (lx, ly, lz) = if t < 0.46 {
+                        let u = t / 0.46;
+                        let om = 1.0 - u;
                         (
-                            side * mix(10.6, 15.8, u),
-                            mix(13.2, 20.4, u) + ep.pitch * 1.6 * u,
-                            mix(-1.8, -0.4, u),
+                            side * (om * om * 10.4 + 2.0 * om * u * 16.2 + u * u * 20.2),
+                            om * om * (18.0 + lift * 1.4)
+                                + 2.0 * om * u * (19.4 + lift * 1.8)
+                                + u * u * (14.6 + lift * 1.6),
+                            om * om * 2.2 + 2.0 * om * u * 0.4 + u * u * (-1.8),
                         )
                     } else {
-                        let u = (t - 0.52) / 0.48;
+                        let u = (t - 0.46) / 0.54;
                         (
-                            side * (mix(15.8, 20.6, u) + ep.splay * 3.0 * u),
-                            mix(20.4, 12.4, u) + ep.pitch * 1.2 * (1.0 - u),
-                            mix(-0.4, 5.4, u) + ep.pitch * 2.0 * u,
+                            side * mix(19.0, 14.2 + lift * 3.0, u),
+                            mix(15.8 + lift * 1.6, 12.2 + lift * 3.4, u),
+                            mix(-0.4, 7.6 + lift * 1.6, u),
                         )
                     };
-                    let hw = mix(4.6, 1.5, t);
-                    let hh = mix(2.6, 1.3, t);
-                    let th = mix(2.6, 1.3, t);
+                    let hw = mix(3.8, 2.0, t);
+                    let hh = mix(2.4, 1.8, t);
+                    let th = mix(3.4, 2.2, t);
                     push_aniso(self, part, rig.hp(lx, ly, lz), rig.head_x, rig.head_y, rig.head_z, hw, hh, th);
+                    // Insert interior flap-body bridge strictly between sp.a (base) and sp.b (tip) for draw_shadow
+                    if i == 1 {
+                        push_aniso(
+                            self,
+                            part,
+                            rig.hp(side * (15.0 + lift * 1.4), 15.6 + lift * 2.0, 3.6 + lift * 0.8),
+                            rig.head_x,
+                            rig.head_y,
+                            rig.head_z,
+                            3.2,
+                            2.6,
+                            2.8,
+                        );
+                    }
                 }
             } else {
                 for i in 0..cnt {
@@ -1210,9 +1250,16 @@ impl RigRenderer {
             }
             let m_end = sp.b.max(sp.a + 1);
             let is_leg = sp.rim == 1 && sp.part != PART_TAIL;
-            for j in sp.a..m_end {
-                let sk = if is_leg && j == m_end - 1 { 2.5 } else { 0.0 };
-                self.stamp_capsule(sp.part, j, (j + 1).min(sp.b), stride, sk, 0.0);
+            if sp.part == PART_SKULL && profile.muzzle > 0.0 && sp.b == sp.a + 6 {
+                // 100% mirror-symmetric cranium/brow + muzzle/beard pairs (no brow-to-muzzle hull bridge so BOTH sides keep a crisp brow-stop notch!)
+                for &(u, v) in &[(0usize, 1usize), (0, 2), (1, 2), (3, 4), (3, 5), (4, 5), (4, 6), (5, 6)] {
+                    self.stamp_capsule(PART_SKULL, sp.a + u, sp.a + v, stride, 0.0, 0.0);
+                }
+            } else {
+                for j in sp.a..m_end {
+                    let sk = if is_leg && j == m_end - 1 { 2.5 } else { 0.0 };
+                    self.stamp_capsule(sp.part, j, (j + 1).min(sp.b), stride, sk, 0.0);
+                }
             }
         }
         // Fill body gaps when lying low/sleeping.
@@ -1486,13 +1533,13 @@ impl RigRenderer {
         let f = 0.85f32.max(1.0 / scale.max(0.2));
         let is_dog = profile.furnish.is_some();
         let paint = if is_dog {
-            solid_paint([72, 74, 80], 0.62)
+            solid_paint([54, 57, 64], 0.34)
         } else {
             solid_paint(profile.rim, 1.0)
         };
         let mut pb = PathBuilder::new();
         for sp in &self.spans {
-            if sp.rim == 0 {
+            if sp.rim == 0 || (is_dog && (1..=4).contains(&sp.part)) {
                 continue;
             }
             let a = sp.rim;
@@ -1509,14 +1556,14 @@ impl RigRenderer {
             } else if a == 2 {
                 if is_dog { 3.6 } else { 0.8 }
             } else {
-                0.6
+                if is_dog { 6.5 } else { 0.6 }
             };
             let e0 = if a == 3 {
                 14.0
             } else if a == 2 {
                 if is_dog { 9.5 } else { 5.0 }
             } else {
-                3.6
+                if is_dog { 15.5 } else { 3.6 }
             };
             let tip = if a == 3 {
                 Some(project(if sp.part == PART_EAR_L { rig.ear_l_tip } else { rig.ear_r_tip }))
@@ -2001,6 +2048,234 @@ impl RigRenderer {
         }
     }
 
+    /// Analytic 3D ellipsoid soft-lighting pass (key light + raymarched self-shadow AO + back-rim),
+    /// composited cleanly inside `mask` with `HardLight` blend for smooth blind-box figurine volume.
+    fn draw_lit_shading(&mut self, pixmap: &mut Pixmap, scale: f32, xf: Transform, mask: &Mask) {
+        if self.ells.is_empty() || self.gw == 0 || self.gh == 0 {
+            return;
+        }
+        let a = if scale > 2.2 { 1.1 } else { 1.8 };
+        let ix0 = (self.x0 / a).floor() * a;
+        let iy0 = (self.y0 / a).floor() * a;
+        let lw = ((self.gw as f32 * self.step) / a).ceil() as usize + 2;
+        let lh = ((self.gh as f32 * self.step) / a).ceil() as usize + 2;
+        let area = lw * lh;
+        if area == 0 || lw > 2048 || lh > 2048 {
+            return;
+        }
+        if area > self.lit_cap {
+            self.lit_cap = (area as f32 * 1.3).ceil() as usize;
+            self.lit_n.resize(self.lit_cap, 0.0);
+            self.lit_h.resize(self.lit_cap, -1000.0);
+            self.lit_w.resize(self.lit_cap, 0.0);
+            self.lit_ao.resize(self.lit_cap, 0.0);
+            self.lit_rim.resize(self.lit_cap, 0.0);
+        }
+        let side_max = lw.max(lh);
+        if self.lit_tmp.len() < side_max {
+            self.lit_tmp.resize(side_max, 0.0);
+        }
+
+        self.lit_n[..area].fill(0.0);
+        self.lit_h[..area].fill(-1000.0);
+        self.lit_w[..area].fill(0.0);
+        self.lit_ao[..area].fill(0.0);
+        self.lit_rim[..area].fill(0.0);
+
+        let zv = v_nrm(Vec3::new(-0.52, -0.66, 0.62), Vec3::new(0.0, 0.0, 1.0));
+        let tv = v_nrm(Vec3::new(0.86, 0.12, -0.42), Vec3::new(1.0, 0.0, 0.0));
+
+        for el in &self.ells {
+            let hw = el.oq.max(0.0).sqrt();
+            let hh = el.jq.max(0.0).sqrt();
+            let v = el.h_depth.max(0.001);
+            let x_start = ((el.mx - hw - ix0) / a).ceil().max(0.0) as isize;
+            let x_end = ((el.mx + hw - ix0) / a).floor().min(lw as f32 - 1.0) as isize;
+            let y_start = ((el.my - hh - iy0) / a).ceil().max(0.0) as isize;
+            let y_end = ((el.my + hh - iy0) / a).floor().min(lh as f32 - 1.0) as isize;
+            if x_start > x_end || y_start > y_end {
+                continue;
+            }
+            for row in y_start..=y_end {
+                let oa = iy0 + row as f32 * a - el.my;
+                let row_off = row as usize * lw;
+                for col in x_start..=x_end {
+                    let qa = ix0 + col as f32 * a - el.mx;
+                    let eq = el.av * qa + el.mv * oa;
+                    let eq_y = el.mv * qa + el.dv * oa;
+                    let fq = 1.0 - qa * eq - oa * eq_y;
+                    if fq <= 0.0 {
+                        continue;
+                    }
+                    let av = (fq * v).sqrt();
+                    let cv = el.mz + el.mvt * qa + el.wt * oa + av;
+                    let idx = row_off + col as usize;
+                    let kv = cv - self.lit_h[idx];
+                    if kv < -8.0 {
+                        continue;
+                    }
+                    let ca = av / v;
+                    let ta = eq - el.mvt * ca;
+                    let xa = eq_y - el.wt * ca;
+                    let inv = 1.0 / (ta * ta + xa * xa + ca * ca + 1e-12).sqrt();
+                    let ndotl = (ta * zv.x + xa * zv.y + ca * zv.z) * inv;
+                    let ndotb = (ta * tv.x + xa * tv.y + ca * tv.z) * inv;
+                    if kv > 0.0 {
+                        let zq = if kv > 8.0 { 0.0 } else { (-kv / 1.6).exp() };
+                        self.lit_n[idx] = self.lit_n[idx] * zq + ndotl;
+                        self.lit_rim[idx] = self.lit_rim[idx] * zq + ndotb;
+                        self.lit_w[idx] = self.lit_w[idx] * zq + 1.0;
+                        self.lit_h[idx] = cv;
+                    } else {
+                        let zq = (kv / 1.6).exp();
+                        self.lit_n[idx] += ndotl * zq;
+                        self.lit_rim[idx] += ndotb * zq;
+                        self.lit_w[idx] += zq;
+                    }
+                }
+            }
+        }
+
+        let xy_len = zv.x.hypot(zv.y).max(1e-4);
+        let z_slope = zv.z / xy_len;
+        let dx_dir = zv.x / xy_len;
+        let dy_dir = zv.y / xy_len;
+        for row in 0..lh {
+            for col in 0..lw {
+                let idx = row * lw + col;
+                let w = self.lit_w[idx];
+                if w <= 0.0 {
+                    continue;
+                }
+                self.lit_n[idx] /= w;
+                self.lit_rim[idx] /= w;
+                let h0 = self.lit_h[idx];
+                let mut occ = 0.0f32;
+                for s in 1..=4 {
+                    let d = s as f32 * 4.5;
+                    let sx = (col as f32 + dx_dir * d / a).round() as isize;
+                    let sy = (row as f32 + dy_dir * d / a).round() as isize;
+                    if sx < 0 || sy < 0 || sx >= lw as isize || sy >= lh as isize {
+                        break;
+                    }
+                    let dh = self.lit_h[sy as usize * lw + sx as usize] - h0 - z_slope * d;
+                    if dh > occ {
+                        occ = dh;
+                    }
+                }
+                self.lit_ao[idx] = (occ / 5.0).clamp(0.0, 1.0);
+            }
+        }
+
+        for idx in 0..area {
+            self.lit_w[idx] = if self.lit_w[idx] > 0.0 { 1.0 } else { 5e-4 };
+        }
+
+        let blur_masked = |buf: &mut [f32], wt: &[f32], tmp: &mut [f32], rad: usize| {
+            let ri = rad as isize;
+            for _ in 0..3 {
+                // Horizontal pass
+                for row in 0..lh {
+                    let base = row * lw;
+                    let mut sum = 0.0f32;
+                    let mut wsum = 0.0f32;
+                    for o in -ri..(lw as isize) {
+                        let add = o + ri;
+                        let sub = o - ri - 1;
+                        if add < lw as isize {
+                            let k = base + add as usize;
+                            sum += buf[k] * wt[k];
+                            wsum += wt[k];
+                        }
+                        if sub >= 0 {
+                            let k = base + sub as usize;
+                            sum -= buf[k] * wt[k];
+                            wsum -= wt[k];
+                        }
+                        if o >= 0 {
+                            tmp[o as usize] = if wsum > 0.001 { sum / wsum } else { buf[base + o as usize] };
+                        }
+                    }
+                    buf[base..base + lw].copy_from_slice(&tmp[..lw]);
+                }
+                // Vertical pass
+                for col in 0..lw {
+                    let mut sum = 0.0f32;
+                    let mut wsum = 0.0f32;
+                    for o in -ri..(lh as isize) {
+                        let add = o + ri;
+                        let sub = o - ri - 1;
+                        if add < lh as isize {
+                            let k = add as usize * lw + col;
+                            sum += buf[k] * wt[k];
+                            wsum += wt[k];
+                        }
+                        if sub >= 0 {
+                            let k = sub as usize * lw + col;
+                            sum -= buf[k] * wt[k];
+                            wsum -= wt[k];
+                        }
+                        if o >= 0 {
+                            tmp[o as usize] = if wsum > 0.001 { sum / wsum } else { buf[o as usize * lw + col] };
+                        }
+                    }
+                    for row in 0..lh {
+                        buf[row * lw + col] = tmp[row];
+                    }
+                }
+            }
+        };
+
+        let r_n = (3.4 / a).round().max(1.0) as usize;
+        let r_ao = (2.2 / a).round().max(1.0) as usize;
+        let r_rim = (1.5 / a).round().max(1.0) as usize;
+        blur_masked(&mut self.lit_n[..area], &self.lit_w[..area], &mut self.lit_tmp, r_n);
+        blur_masked(&mut self.lit_ao[..area], &self.lit_w[..area], &mut self.lit_tmp, r_ao);
+        blur_masked(&mut self.lit_rim[..area], &self.lit_w[..area], &mut self.lit_tmp, r_rim);
+
+        let needs_alloc = match self.lit_pm.as_ref() {
+            Some(pm) => pm.width() != lw as u32 || pm.height() != lh as u32,
+            None => true,
+        };
+        if needs_alloc {
+            self.lit_pm = Pixmap::new(lw as u32, lh as u32);
+        }
+        let Some(ref mut pm) = self.lit_pm else {
+            return;
+        };
+
+        // Cool-pearl Schnauzer studio lighting (preserves crisp white beard & slate depth without muddying)
+        let shade = [194.0f32, 200.0, 214.0];
+        let dark = 0.84f32;
+        let glow = [255.0f32, 246.0, 228.0];
+        let bright = 0.22f32;
+        let back = [232.0f32, 242.0, 255.0];
+        let rim = 0.16f32;
+        let data = pm.data_mut();
+        for idx in 0..area {
+            let n = self.lit_n[idx];
+            let ao = self.lit_ao[idx];
+            let rm = self.lit_rim[idx];
+            let d = (dark * (1.0 - ss(-0.26, 0.72, n) + 0.72 * ao)).clamp(0.0, 1.0);
+            let g = bright * ss(0.58, 1.0, n) * (1.0 - ao);
+            let r = rim * ss(0.14, 0.85, rm);
+            let o = idx * 4;
+            for c in 0..3 {
+                let val = 127.5 * (1.0 - d * (1.0 - shade[c] / 255.0)) + 0.5 * (g * glow[c] + r * back[c]);
+                data[o + c] = val.clamp(0.0, 255.0).round() as u8;
+            }
+            data[o + 3] = 255;
+        }
+
+        let paint = PixmapPaint {
+            opacity: 1.0,
+            blend_mode: BlendMode::HardLight,
+            quality: FilterQuality::Bilinear,
+        };
+        let lxf = xf.pre_concat(Transform::from_row(a, 0.0, 0.0, a, ix0 - a * 0.5, iy0 - a * 0.5));
+        pixmap.draw_pixmap(0, 0, pm.as_ref(), &paint, lxf, Some(mask));
+    }
+
     fn draw_schnauzer_coat(
         &self,
         pixmap: &mut Pixmap,
@@ -2011,32 +2286,90 @@ impl RigRenderer {
         xf: Transform,
         mask: &Mask,
     ) {
-        let ell_at = |pixmap: &mut Pixmap, p: Vec3, rx: f32, ry: f32, col: [u8; 3], a: f32| {
+        let lin_paint = |p0: (f32, f32), p1: (f32, f32), stops: &[(f32, [u8; 3], f32)]| -> Paint<'static> {
+            let mut paint = Paint { anti_alias: true, ..Paint::default() };
+            let grad_stops: Vec<GradientStop> = stops
+                .iter()
+                .map(|&(pos, col, a)| {
+                    GradientStop::new(
+                        pos.clamp(0.0, 1.0),
+                        Color::from_rgba8(col[0], col[1], col[2], (a.clamp(0.0, 1.0) * 255.0).round() as u8),
+                    )
+                })
+                .collect();
+            if (p1.0 - p0.0).hypot(p1.1 - p0.1) >= 0.5 {
+                if let Some(sh) = LinearGradient::new(
+                    Point::from_xy(p0.0, p0.1),
+                    Point::from_xy(p1.0, p1.1),
+                    grad_stops,
+                    SpreadMode::Pad,
+                    Transform::identity(),
+                ) {
+                    paint.shader = sh;
+                    return paint;
+                }
+            }
+            let (_, col, a) = stops[stops.len() / 2];
+            paint.set_color_rgba8(col[0], col[1], col[2], (a.clamp(0.0, 1.0) * 255.0).round() as u8);
+            paint
+        };
+        let rad_paint = |c: (f32, f32), r: f32, stops: &[(f32, [u8; 3], f32)]| -> Paint<'static> {
+            let mut paint = Paint { anti_alias: true, ..Paint::default() };
+            let grad_stops: Vec<GradientStop> = stops
+                .iter()
+                .map(|&(pos, col, a)| {
+                    GradientStop::new(
+                        pos.clamp(0.0, 1.0),
+                        Color::from_rgba8(col[0], col[1], col[2], (a.clamp(0.0, 1.0) * 255.0).round() as u8),
+                    )
+                })
+                .collect();
+            if r >= 0.5 {
+                if let Some(sh) = RadialGradient::new(
+                    Point::from_xy(c.0, c.1),
+                    Point::from_xy(c.0, c.1),
+                    r,
+                    grad_stops,
+                    SpreadMode::Pad,
+                    Transform::identity(),
+                ) {
+                    paint.shader = sh;
+                    return paint;
+                }
+            }
+            let (_, col, a) = stops[0];
+            paint.set_color_rgba8(col[0], col[1], col[2], (a.clamp(0.0, 1.0) * 255.0).round() as u8);
+            paint
+        };
+        let ell_paint = |pixmap: &mut Pixmap, p: Vec3, rx: f32, ry: f32, paint: &Paint<'_>| {
             let q = project(p);
             let mut pb = PathBuilder::new();
-            for s in 0..24 {
-                let ang = s as f32 / 24.0 * TAU;
+            for s in 0..28 {
+                let ang = s as f32 / 28.0 * TAU;
                 let px = q.x + ang.cos() * rx;
                 let py = q.y + ang.sin() * ry;
                 if s == 0 { pb.move_to(px, py); } else { pb.line_to(px, py); }
             }
             pb.close();
             if let Some(fp) = pb.finish() {
-                pixmap.fill_path(&fp, &solid_paint(col, a), FillRule::Winding, xf, Some(mask));
+                pixmap.fill_path(&fp, paint, FillRule::Winding, xf, Some(mask));
             }
         };
-        let cap_to_a = |pixmap: &mut Pixmap, p0: Vec3, p1: Vec3, w: f32, col: [u8; 3], a: f32| {
+        let ell_at = |pixmap: &mut Pixmap, p: Vec3, rx: f32, ry: f32, col: [u8; 3], a: f32| {
+            ell_paint(pixmap, p, rx, ry, &solid_paint(col, a));
+        };
+        let cap_to_p = |pixmap: &mut Pixmap, p0: Vec3, p1: Vec3, w: f32, paint: &Paint<'_>| {
             let p_a = project(p0);
             let p_b = project(p1);
             let mut pb = PathBuilder::new();
             pb.move_to(p_a.x, p_a.y);
             pb.line_to(p_b.x, p_b.y);
             if let Some(fp) = pb.finish() {
-                pixmap.stroke_path(&fp, &solid_paint(col, a), &round_stroke(w), xf, Some(mask));
+                pixmap.stroke_path(&fp, paint, &round_stroke(w), xf, Some(mask));
             }
         };
-        let cap_to = |pixmap: &mut Pixmap, p0: Vec3, p1: Vec3, w: f32, col: [u8; 3]| {
-            cap_to_a(pixmap, p0, p1, w, col, 1.0);
+        let cap_to_a = |pixmap: &mut Pixmap, p0: Vec3, p1: Vec3, w: f32, col: [u8; 3], a: f32| {
+            cap_to_p(pixmap, p0, p1, w, &solid_paint(col, a));
         };
 
         let vis = |p: Vec3, part_idx: usize, tol: f32| -> bool {
@@ -2044,17 +2377,13 @@ impl RigRenderer {
             let occ = self.depth_at(q.x, q.y, 1u32 << (part_idx as u32));
             occ <= q.depth + tol
         };
-        // Check occlusion ONLY against PART_BODY (never skip a farther leg/beard because a closer leg overlaps its center,
-        // because back-to-front painter's order already handles leg-over-leg and foreground-leg-over-beard cleanly).
         let vis_body = |p: Vec3, tol: f32| -> bool {
             let q = project(p);
             let occ = self.depth_at(q.x, q.y, !(1u32 << (PART_BODY as u32)));
             occ <= q.depth + tol
         };
-        let leg_cream = [246u8, 244, 240];
-        let dark_ear = [54u8, 56, 62];
-        let ear_hinge = [86u8, 89, 96];
-        let ink_col = profile.ink.unwrap_or([34, 34, 38]);
+        let leg_cream = [248u8, 246, 242];
+        let ink_col = [52u8, 55, 62];
         let rolled = pose.root.roll.abs() > 1.2;
         let roll_w = ss(0.85, 1.95, pose.root.roll.abs());
         let upright_w = 1.0 - roll_w;
@@ -2072,266 +2401,774 @@ impl RigRenderer {
             }
         };
 
-        // Smooth multi-layer salt-and-pepper torso tonal gradient (dorsal saddle -> sunlit ridge -> flank -> pearl belly)
-        let p_mid = v_add(rig.pelvis, rig.back, -2.5);
-        let c_mid = v_add(rig.chest, rig.back, -2.5);
-        cap_to_a(pixmap, p_mid, c_mid, 17.5, [122, 126, 134], 0.50);
-
-        if upright_w > 0.02 {
-            let p_low = v_add(rig.pelvis, rig.back, -5.8);
-            let c_low = v_add(rig.chest, rig.back, -5.8);
-            cap_to_a(pixmap, p_low, c_low, 14.5, [156, 160, 167], 0.48 * upright_w);
-
-            let p_bel = v_add(rig.pelvis, rig.back, -8.5);
-            let c_bel = v_add(rig.chest, rig.back, -8.5);
-            cap_to_a(pixmap, p_bel, c_bel, 11.5, [196, 199, 204], 0.58 * upright_w);
-
-            let p_sad = v_add(rig.pelvis, rig.back, 3.8);
-            let s_sad = v_add(rig.spine, rig.back, 3.8);
-            let c_sad = v_add(rig.chest, rig.back, 3.8);
-            cap_to_a(pixmap, p_sad, s_sad, 17.5, [72, 75, 82], 0.68 * upright_w);
-            cap_to_a(pixmap, s_sad, c_sad, 17.5, [72, 75, 82], 0.68 * upright_w);
-
-            let p_hi = v_add(rig.pelvis, rig.back, 6.8);
-            let s_hi = v_add(rig.spine, rig.back, 6.8);
-            let c_hi = v_add(rig.chest, rig.back, 6.8);
-            cap_to_a(pixmap, p_hi, s_hi, 9.0, [132, 136, 144], 0.36 * upright_w);
-            cap_to_a(pixmap, s_hi, c_hi, 9.0, [132, 136, 144], 0.36 * upright_w);
-        }
-
-        // Soft fluffy cream-white upturned tummy patch for playful BellyUp (unconditional behind legs/head, smooth roll blend)
-        let tummy_w = roll_w * (1.0 - ss(0.05, 0.25, pose.eyes.dizzy));
-        if tummy_w > 0.02 {
-            let p_tum = v_add(rig.pelvis, rig.back, -4.5);
-            let c_tum = v_add(rig.chest, rig.back, -4.5);
-            cap_to_a(pixmap, p_tum, c_tum, 21.0, [194, 196, 200], 0.85 * tummy_w);
-            cap_to_a(pixmap, p_tum, c_tum, 16.5, [245, 241, 235], 0.95 * tummy_w);
-        }
-
-        // 3D-foreshortened natural white chest ruff (drawn BEFORE legs so shoulders/arms always sit cleanly on top,
-        // and gated off during downward-dog/sploot/sleep poses so chest fur never bleeds onto bowed front elbows)
+        // Shared torso/head axes and depth sorting for 3-layer painter's order (Far Legs -> Torso -> Near Legs)
         let fwd = rig.frame.dir(Vec3::new(0.0, 0.0, 1.0));
         let side_ax = rig.frame.dir(Vec3::new(1.0, 0.0, 0.0));
         let down_ax = rig.frame.dir(Vec3::new(0.0, -1.0, 0.0));
         let chest_cam = fwd.y * SE + fwd.z * CE;
         let upright_chest = ss(16.0, 24.0, pose.chest.y);
-        let chest_w = upright_chest * ss(0.08, 0.42, chest_cam);
-        if !rolled && chest_w > 0.02 {
-            let p_top = v_add(v_add(rig.chest, fwd, 8.6), down_ax, -2.2);
-            let p_l = v_add(v_add(v_add(rig.chest, fwd, 6.4), side_ax, 7.4), down_ax, -0.5);
-            let p_r = v_add(v_add(v_add(rig.chest, fwd, 6.4), side_ax, -7.4), down_ax, -0.5);
-            let p_bot = v_add(v_add(rig.chest, fwd, 8.2), down_ax, 7.6);
-            let p_center = v_lerp(p_top, p_bot, 0.45);
-            if vis(p_center, PART_BODY, 3.5) {
-                let mut draw_v3 = |inset: f32, col: [u8; 3], a: f32| {
-                    let qt = project(v_lerp(p_top, p_center, inset));
-                    let ql = project(v_lerp(p_l, p_center, inset));
-                    let qr = project(v_lerp(p_r, p_center, inset));
-                    let qb = project(v_lerp(p_bot, p_center, inset));
-                    let mut vb = PathBuilder::new();
-                    vb.move_to(ql.x, ql.y);
-                    vb.quad_to(qt.x, qt.y + 1.4, qr.x, qr.y);
-                    vb.quad_to(mix(qr.x, qb.x, 0.45), mix(qr.y, qb.y, 0.65), qb.x, qb.y);
-                    vb.quad_to(mix(ql.x, qb.x, 0.45), mix(ql.y, qb.y, 0.65), ql.x, ql.y);
-                    vb.close();
-                    if let Some(vp) = vb.finish() {
-                        pixmap.fill_path(&vp, &solid_paint(col, a), FillRule::Winding, xf, Some(mask));
-                    }
-                };
-                draw_v3(0.0, [172, 176, 182], 0.62 * chest_w);
-                draw_v3(0.18, furnish, 0.94 * chest_w);
-            }
-        }
 
-        // Helper to draw a single chunky "墩墩" Schnauzer leg in smooth 4-tier grey-to-white gradient
         let leg_tol = if rolled { 3.2 } else { 2.6 };
+        let head_depth = project(rig.head).depth;
         let head_face_depth = project(rig.hp(0.0, -4.0, 22.0)).depth;
         let mut leg_order = [0usize, 1, 2, 3];
+        let mut leg_depths = [0.0f32; 4];
+        let mut is_far = [false; 4];
+        let mut front_legs = [false; 4];
+        let spine_z = rig.spine.z;
+        for i in 0..4 {
+            let lg = rig.legs[i];
+            // Weight hip + paw Z and subtract lift height so lower planted near-side front paw always draws over higher lifted far-side paw
+            leg_depths[i] = lg.hip.z * 0.55 + lg.paw.z * 0.45 - (lg.paw.y - pose.root.y) * 0.50
+                + if lg.front { 1.5 * chest_cam } else { -1.5 * chest_cam };
+            let leg_mid_z = v_lerp(lg.hip, lg.paw, 0.45).z;
+            is_far[i] = if rolled {
+                false
+            } else if lg.front {
+                // Front leg is behind torso only when behind chest AND behind torso mid-spine (never when stepping forward at ±20°..±65°!)
+                lg.hip.z < rig.chest.z - 1.5 && leg_mid_z < spine_z - 1.0 && lg.hip.z < spine_z - 1.0
+            } else {
+                // Hind leg is behind torso if on far side of pelvis OR deep behind spine in forward-diagonal walk (±15°..±38°)
+                (lg.hip.z < rig.pelvis.z - 1.5 && lg.paw.z < rig.pelvis.z + 3.5)
+                    || (chest_cam > 0.35 && lg.hip.z < spine_z - 6.5)
+            };
+            front_legs[i] = if rolled {
+                project(lg.paw).depth > head_depth + 2.0
+            } else {
+                !lg.front && (lg.paw.y - pose.root.y) > 22.0 && project(lg.paw).depth > head_face_depth + 1.5
+            };
+        }
         leg_order.sort_by(|&a, &b| {
-            let da = project(rig.legs[a].knee).depth + project(rig.legs[a].paw).depth;
-            let db = project(rig.legs[b].knee).depth + project(rig.legs[b].paw).depth;
-            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            leg_depths[a].partial_cmp(&leg_depths[b]).unwrap_or(std::cmp::Ordering::Equal)
         });
-        let draw_leg = |pixmap: &mut Pixmap, li: usize, in_front_of_head: bool| {
+
+        let draw_leg = |pixmap: &mut Pixmap, li: usize, in_front_of_head: bool, far_leg: bool| {
             let lg = rig.legs[li];
-            let h_to_k_55 = v_lerp(lg.hip, lg.knee, 0.55);
             let h_to_k_50 = v_lerp(lg.hip, lg.knee, 0.50);
-            let k_to_p_40 = v_lerp(lg.knee, lg.paw, 0.40);
             let k_to_p_72 = v_lerp(lg.knee, lg.paw, 0.72);
             let hip_ok = vis_leg(h_to_k_50, profile.paw + leg_tol, in_front_of_head);
             let knee_ok = vis_leg(lg.knee, profile.paw + leg_tol, in_front_of_head);
             let mid_ok = vis_leg(v_lerp(lg.knee, lg.paw, 0.5), profile.paw + leg_tol - 0.3, in_front_of_head);
             let paw_ok = vis_leg(lg.paw, profile.paw + leg_tol - 0.3, in_front_of_head);
             let foot_ok = vis_leg(lg.foot, profile.foot[0] + leg_tol, in_front_of_head);
-            if hip_ok && knee_ok {
-                cap_to(pixmap, lg.hip, h_to_k_55, profile.paw * 2.18, [118, 121, 128]);
-                cap_to(pixmap, h_to_k_50, lg.knee, profile.paw * 2.24, [166, 169, 175]);
-            }
-            if knee_ok && mid_ok {
-                cap_to(pixmap, k_to_p_40, k_to_p_72, profile.paw * 1.98, [212, 211, 208]);
-            }
-            // Soft separation contour so overlapping/adjacent white paws read crisply
-            if paw_ok || foot_ok {
-                if in_front_of_head {
-                    cap_to_a(pixmap, k_to_p_72, lg.paw, profile.paw * 1.98 + 2.2, ink_col, 0.65);
-                    cap_to_a(pixmap, lg.paw, lg.foot, profile.paw * 1.98 + 2.2, ink_col, 0.65);
+
+            let gh = project(lg.hip);
+            let gf = project(lg.foot);
+            let lift_w = ss(2.0, 10.0, lg.paw.y - pose.root.y - 4.6);
+            if rolled || in_front_of_head {
+                let leg_grad = if lg.front {
+                    lin_paint(
+                        (gh.x, gh.y),
+                        (gf.x, gf.y),
+                        &[
+                            (0.00, [132, 136, 144], 1.0),
+                            (0.22, [154, 158, 166], 1.0),
+                            (0.44, [212, 213, 214], 1.0),
+                            (0.62, [246, 245, 241], 1.0),
+                            (1.00, [252, 250, 246], 1.0),
+                        ],
+                    )
+                } else {
+                    lin_paint(
+                        (gh.x, gh.y),
+                        (gf.x, gf.y),
+                        &[
+                            (0.00, [126, 130, 138], 1.0),
+                            (0.26, [150, 154, 162], 1.0),
+                            (0.48, [210, 211, 214], 1.0),
+                            (0.66, [246, 245, 241], 1.0),
+                            (1.00, [252, 250, 246], 1.0),
+                        ],
+                    )
+                };
+
+                // Soft contour halo strictly around rolled (BellyUp/SpinFall) or foreground paws overlapping head/beard
+                if paw_ok || foot_ok {
+                    let (c_col, c_a, c_pad) = if in_front_of_head {
+                        (ink_col, 0.48, 2.0)
+                    } else {
+                        ([132, 136, 144], 0.44, 1.5)
+                    };
+                    if in_front_of_head {
+                        cap_to_a(pixmap, k_to_p_72, lg.paw, profile.paw * 1.98 + c_pad, c_col, c_a);
+                    }
+                    cap_to_a(pixmap, lg.paw, lg.foot, profile.paw * 1.98 + c_pad, c_col, c_a);
                     if foot_ok {
-                        ell_at(pixmap, lg.foot, profile.foot[1] * 1.04 + 1.0, profile.foot[0] * 1.12 + 1.0, ink_col, 0.58);
+                        ell_at(pixmap, lg.foot, profile.foot[1] * 1.02 + c_pad * 0.48, profile.foot[0] * 1.10 + c_pad * 0.48, c_col, c_a);
+                    }
+                }
+
+                if hip_ok && knee_ok {
+                    cap_to_p(pixmap, lg.hip, lg.knee, profile.paw * 2.20, &leg_grad);
+                }
+                if knee_ok && mid_ok {
+                    cap_to_p(pixmap, lg.knee, lg.paw, profile.paw * 2.00, &leg_grad);
+                } else if mid_ok && paw_ok {
+                    cap_to_p(pixmap, k_to_p_72, lg.paw, profile.paw * 1.94, &leg_grad);
+                }
+                if paw_ok || foot_ok {
+                    cap_to_p(pixmap, lg.paw, lg.foot, profile.paw * 1.94, &leg_grad);
+                }
+            } else {
+                // Exact 3D per-leg silhouette fill + crisp lower-leg outline (zero over-wide tube spill, zero hip/shoulder arcs)
+                let mut g_start = project(v_lerp(lg.hip, lg.knee, 0.25));
+                let g_end = if !lg.front && lift_w > 0.01 {
+                    project(v_lerp(lg.paw, lg.foot, lift_w))
+                } else if lg.front && lift_w > 0.01 {
+                    project(v_lerp(lg.paw, lg.foot, 0.45 * lift_w))
+                } else {
+                    project(lg.paw)
+                };
+                let gdx = g_end.x - g_start.x;
+                let gdy = g_end.y - g_start.y;
+                let gdl = gdx.hypot(gdy);
+                if gdl < 16.0 {
+                    let (ux, uy) = if gdl > 0.5 { (gdx / gdl, gdy / gdl) } else { (0.0, 1.0) };
+                    g_start.x = g_end.x - ux * 16.0;
+                    g_start.y = g_end.y - uy * 16.0;
+                }
+                let leg_bb = self.part_bbox(1 + li);
+                let leg_loops = self.marching_squares_ro(1 + li, 0.0, 2, leg_bb);
+                let leg_path = Self::loops_to_path(&leg_loops);
+                let chest_soft = if lg.front { ss(0.30, 0.72, chest_cam) } else { 0.0 };
+                let side_sh = 1.0 - ss(0.30, 0.70, chest_cam.abs());
+                let flank_a = 1.0 - chest_soft;
+                let hind_flank_a = 1.0 - ss(0.20, 0.65, lift_w);
+                let hind_lift_out = if lg.front { 1.0 } else { 1.0 - ss(0.25, 0.75, lift_w) };
+                let c_fmid = [
+                    mix(214.0, 246.0, chest_soft).round() as u8,
+                    mix(216.0, 245.0, chest_soft).round() as u8,
+                    mix(220.0, 242.0, chest_soft).round() as u8,
+                ];
+                let leg_grad = if far_leg {
+                    lin_paint(
+                        (g_start.x, g_start.y),
+                        (g_end.x, g_end.y),
+                        &[
+                            (0.00, [156, 160, 170], 0.00),
+                            (mix(0.28, 0.18, side_sh), [mix(164.0, 176.0, side_sh).round() as u8, mix(168.0, 182.0, side_sh).round() as u8, mix(176.0, 194.0, side_sh).round() as u8], mix(0.00, 0.85, side_sh)),
+                            (mix(0.52, 0.42, side_sh), [mix(214.0, 206.0, side_sh).round() as u8, mix(215.0, 210.0, side_sh).round() as u8, mix(218.0, 220.0, side_sh).round() as u8], mix(0.75, 1.00, side_sh)),
+                            (mix(0.74, 0.72, side_sh), [mix(244.0, 218.0, side_sh).round() as u8, mix(243.0, 222.0, side_sh).round() as u8, mix(240.0, 230.0, side_sh).round() as u8], 1.00),
+                            (1.00, [mix(250.0, 226.0, side_sh).round() as u8, mix(248.0, 229.0, side_sh).round() as u8, mix(245.0, 236.0, side_sh).round() as u8], 1.00),
+                        ],
+                    )
+                } else if lg.front {
+                    lin_paint(
+                        (g_start.x, g_start.y),
+                        (g_end.x, g_end.y),
+                        &[
+                            (0.00, [150, 154, 162], 0.00),
+                            (0.12, [156, 160, 168], 0.45 * flank_a),
+                            (0.24, [162, 166, 174], 1.00 * flank_a),
+                            (0.38, c_fmid, mix(1.00, 0.65, chest_soft)),
+                            (0.52, [248, 247, 244], 1.00),
+                            (1.00, [253, 251, 248], 1.00),
+                        ],
+                    )
+                } else {
+                    lin_paint(
+                        (g_start.x, g_start.y),
+                        (g_end.x, g_end.y),
+                        &[
+                            (0.00, [150, 154, 162], 0.00),
+                            (mix(0.10, 0.30, lift_w), [154, 158, 166], 0.55 * hind_flank_a),
+                            (mix(0.22, 0.52, lift_w), [160, 164, 172], 1.00 * hind_flank_a),
+                            (mix(0.38, 0.72, lift_w), [196, 198, 204], mix(1.00, 0.38, lift_w)),
+                            (mix(0.56, 0.88, lift_w), [248, 247, 244], mix(1.00, 0.90, lift_w)),
+                            (1.00, [253, 251, 248], 1.00),
+                        ],
+                    )
+                };
+                let leg_out_fade = 1.0 - ss(0.45, 1.05, pose.root.roll.abs());
+                let front_zero_soft = if lg.front { ss(0.74, 0.86, chest_cam) } else { 0.0 };
+                let o_a = if far_leg {
+                    mix(0.30, 0.68, side_sh) * leg_out_fade
+                } else {
+                    mix(0.74, 0.40, chest_soft) * mix(1.0, 0.75, front_zero_soft) * leg_out_fade * hind_lift_out
+                };
+                let outline_grad = if far_leg {
+                    lin_paint(
+                        (g_start.x, g_start.y),
+                        (g_end.x, g_end.y),
+                        &[
+                            (0.00, [52, 56, 66], o_a * side_sh),
+                            (mix(0.44, 0.26, side_sh), [52, 56, 66], o_a * side_sh),
+                            (mix(0.70, 0.48, side_sh), [52, 56, 66], o_a),
+                            (1.00, [52, 56, 66], o_a),
+                        ],
+                    )
+                } else if lg.front {
+                    let p0 = (mix(0.32, 0.60, chest_soft) + 0.14 * lift_w * chest_soft).min(0.78);
+                    let p1 = (mix(0.50, 0.78, chest_soft) + 0.10 * lift_w * chest_soft).min(0.90);
+                    let p2 = (mix(0.68, 0.88, chest_soft) + 0.06 * lift_w * chest_soft).min(0.96);
+                    lin_paint(
+                        (g_start.x, g_start.y),
+                        (g_end.x, g_end.y),
+                        &[
+                            (0.00, [52, 56, 66], 0.00),
+                            (p0, [52, 56, 66], 0.00),
+                            (p1, [52, 56, 66], o_a * 0.85),
+                            (p2, [52, 56, 66], o_a),
+                            (1.00, [52, 56, 66], o_a),
+                        ],
+                    )
+                } else {
+                    lin_paint(
+                        (g_start.x, g_start.y),
+                        (g_end.x, g_end.y),
+                        &[
+                            (0.00, [52, 56, 66], 0.00),
+                            (0.34, [52, 56, 66], 0.00),
+                            (0.54, [52, 56, 66], o_a * 0.85),
+                            (0.70, [52, 56, 66], o_a),
+                            (1.00, [52, 56, 66], o_a),
+                        ],
+                    )
+                };
+                if let Some(lp) = leg_path {
+                    pixmap.fill_path(&lp, &leg_grad, FillRule::Winding, xf, Some(mask));
+                    if o_a > 0.02 {
+                        pixmap.stroke_path(&lp, &outline_grad, &round_stroke(1.65), xf, Some(mask));
                     }
                 } else {
-                    cap_to_a(pixmap, lg.paw, lg.foot, profile.paw * 1.98 + 1.6, [144, 147, 154], 0.52);
-                    if foot_ok {
-                        ell_at(pixmap, lg.foot, profile.foot[1] * 1.02 + 0.8, profile.foot[0] * 1.10 + 0.8, [144, 147, 154], 0.48);
+                    let mut chain: Vec<Pt2d> = Vec::with_capacity(4);
+                    for p in [lg.hip, lg.knee, lg.paw, lg.foot] {
+                        let q = project(p);
+                        if let Some(last) = chain.last() {
+                            if (q.x - last.x).hypot(q.y - last.y) < 0.25 {
+                                continue;
+                            }
+                        }
+                        chain.push(q);
+                    }
+                    if chain.len() >= 2 {
+                        let mut lb = PathBuilder::new();
+                        lb.move_to(chain[0].x, chain[0].y);
+                        for pt in &chain[1..] {
+                            lb.line_to(pt.x, pt.y);
+                        }
+                        let leg_w = if lg.front {
+                            mix(2.38, 1.98, lift_w)
+                        } else {
+                            mix(2.75, 1.92, lift_w)
+                        } * profile.paw;
+                        if let Some(lp) = lb.finish() {
+                            pixmap.stroke_path(&lp, &leg_grad, &round_stroke(leg_w), xf, Some(mask));
+                        }
                     }
                 }
             }
-            if mid_ok && paw_ok {
-                cap_to(pixmap, k_to_p_72, lg.paw, profile.paw * 1.94, leg_cream);
+            if (rolled || in_front_of_head) && foot_ok {
+                ell_at(pixmap, lg.foot, profile.foot[1] * 1.0, profile.foot[0] * 1.08, leg_cream, 1.0);
             }
-            if paw_ok || foot_ok {
-                cap_to(pixmap, lg.paw, lg.foot, profile.paw * 1.94, leg_cream);
-            }
-            if foot_ok {
-                ell_at(pixmap, lg.foot, profile.foot[1] * 1.0, profile.foot[0] * 1.08, furnish, 1.0);
-                // Delicate anime toe crease lines on visible upright front paws or raised scratching hind paw
-                if (!rolled && lg.front && rig.frame.dir(Vec3::new(0.0, 0.0, 1.0)).z > -0.1) || (!rolled && !lg.front && in_front_of_head) {
-                    let fq = project(lg.foot);
-                    for dx in [-2.6f32, 2.2f32] {
-                        let mut tb = PathBuilder::new();
-                        tb.move_to(fq.x + dx, fq.y + 0.8);
-                        tb.line_to(fq.x + dx * 0.85, fq.y + 4.4);
-                        if let Some(tp) = tb.finish() {
-                            pixmap.stroke_path(&tp, &solid_paint([88, 81, 76], 0.78), &round_stroke(0.95), xf, Some(mask));
-                        }
+            if !far_leg && foot_ok && ((!rolled && lg.front && fwd.z > -0.1) || (!rolled && !lg.front && in_front_of_head)) {
+                let fq = project(lg.foot);
+                for dx in [-2.6f32, 2.2f32] {
+                    let mut tb = PathBuilder::new();
+                    tb.move_to(fq.x + dx, fq.y + 0.8);
+                    tb.line_to(fq.x + dx * 0.85, fq.y + 4.2);
+                    if let Some(tp) = tb.finish() {
+                        pixmap.stroke_path(&tp, &solid_paint([96, 90, 86], 0.62), &round_stroke(0.90), xf, Some(mask));
                     }
                 }
             }
         };
 
-        // Pass A: Legs behind the head/beard (or all legs when not rolled/overlapping face)
-        let head_depth = project(rig.head).depth;
-        let mut front_legs = [false; 4];
-        for &li in &leg_order {
-            let lg = rig.legs[li];
-            let lg_in_front = if rolled {
-                project(lg.paw).depth > head_depth + 2.0
-            } else {
-                !lg.front && project(lg.paw).depth > head_face_depth + 1.5
-            };
-            if lg_in_front {
-                front_legs[li] = true;
-            } else {
-                draw_leg(pixmap, li, false);
+        // Layer 1: Far legs strictly behind the opaque torso coat
+        if !rolled {
+            for &li in &leg_order {
+                if is_far[li] && !front_legs[li] {
+                    draw_leg(pixmap, li, false, true);
+                }
             }
         }
 
-        // 3-tone fluffy round pom-pom ball tail
+        // Layer 2: Exact 3D PART_BODY silhouette when standing/walking (no foot webbing) cleanly separates grey belly from Far Legs
+        let g_low = (1.0 - ss(17.0, 24.0, rig.pelvis.y - pose.root.y)) * (1.0 - ss(0.2, 0.6, pose.root.roll.abs()));
+        let body_path_w = (1.0 - ss(0.0, 0.25, g_low)) * (1.0 - ss(0.15, 0.55, pose.root.roll.abs()));
+        let cap_w = 1.0 - body_path_w;
+        if upright_w > 0.02 {
+            let mid_pt = v_lerp(rig.pelvis, rig.chest, 0.5);
+            let g_top = project(v_add(mid_pt, rig.back, 13.5));
+            let g_bot = project(v_add(mid_pt, rig.back, -13.5));
+            let make_body_grad = |w: f32| {
+                lin_paint(
+                    (g_top.x, g_top.y),
+                    (g_bot.x, g_bot.y),
+                    &[
+                        (0.00, [98, 102, 110], w),
+                        (0.35, [126, 130, 138], w),
+                        (0.68, [147, 151, 159], w),
+                        (1.00, [166, 170, 178], w),
+                    ],
+                )
+            };
+            if cap_w > 0.02 {
+                let cap_grad = make_body_grad(cap_w * upright_w);
+                cap_to_p(pixmap, rig.pelvis, rig.spine, 26.0, &cap_grad);
+                cap_to_p(pixmap, rig.spine, rig.chest, 26.0, &cap_grad);
+                cap_to_p(pixmap, rig.chest, rig.neck, 21.0, &cap_grad);
+            }
+            if body_path_w > 0.02 {
+                let body_grad = make_body_grad(body_path_w * upright_w);
+                let body_bb = self.part_bbox(PART_BODY);
+                let body_loops = self.marching_squares_ro(PART_BODY, 0.0, 2, body_bb);
+                if let Some(body_path) = Self::loops_to_path(&body_loops) {
+                    // Stroke outer belly edge BEFORE fill so only the outer 1.2px caps Layer 1 Far Legs (zero ankle-cuff bleed on Near Legs)
+                    let belly_edge_a = mix(0.18, 0.46, 1.0 - ss(0.30, 0.70, chest_cam.abs()));
+                    pixmap.stroke_path(
+                        &body_path,
+                        &solid_paint([48, 52, 60], belly_edge_a * body_path_w * upright_w),
+                        &round_stroke(2.40),
+                        xf,
+                        Some(mask),
+                    );
+                    pixmap.fill_path(&body_path, &body_grad, FillRule::Winding, xf, Some(mask));
+                }
+            }
+        }
+
+        // Feathered cream-white upturned tummy patch for playful BellyUp (zero hard oval rim)
+        let tummy_w = roll_w * (1.0 - ss(0.05, 0.25, pose.eyes.dizzy));
+        if tummy_w > 0.02 {
+            let tum_c = project(v_lerp(v_add(rig.pelvis, rig.back, -4.5), v_add(rig.chest, rig.back, -4.5), 0.5));
+            let tum_p = rad_paint(
+                (tum_c.x, tum_c.y),
+                24.0,
+                &[
+                    (0.00, [248, 244, 239], 0.96 * tummy_w),
+                    (0.58, [238, 235, 230], 0.86 * tummy_w),
+                    (0.84, [186, 189, 195], 0.45 * tummy_w),
+                    (1.00, [146, 150, 158], 0.0),
+                ],
+            );
+            cap_to_p(pixmap, v_add(rig.pelvis, rig.back, -4.5), v_add(rig.chest, rig.back, -4.5), 22.0, &tum_p);
+        }
+
+        // Real Pepper coat pattern: dark charcoal nape/withers cape & V-collar -> continuous snowy-white lower chest -> white legs
+        if !rolled && upright_w > 0.02 {
+            // Dark charcoal nape/withers cape (Photos 1, 3, 4, 5)
+            let p_cape = v_lerp(rig.chest, rig.neck, 0.50);
+            let q_cape = project(p_cape);
+            let cape_p = rad_paint(
+                (q_cape.x, q_cape.y),
+                18.0,
+                &[
+                    (0.00, [58, 62, 70], 0.86 * upright_w),
+                    (0.52, [74, 78, 86], 0.64 * upright_w),
+                    (1.00, [118, 122, 130], 0.0),
+                ],
+            );
+            ell_paint(pixmap, p_cape, 16.5, 14.5, &cape_p);
+
+            // Front upper-chest dark charcoal V-collar directly beneath the chin
+            let v_w = upright_chest * ss(-0.25, 0.12, chest_cam);
+            if v_w > 0.02 {
+                let p_col = v_add(v_add(rig.chest, fwd, 9.2), down_ax, -2.0);
+                let q_col = project(p_col);
+                let col_p = rad_paint(
+                    (q_col.x, q_col.y),
+                    12.0,
+                    &[
+                        (0.00, [54, 58, 66], 0.88 * v_w),
+                        (0.65, [64, 68, 76], 0.62 * v_w),
+                        (1.00, [118, 122, 130], 0.0),
+                    ],
+                );
+                let p_vl = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, 8.5), down_ax, -3.5);
+                let p_vr = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, -8.5), down_ax, -3.5);
+                let p_vt = v_add(v_add(rig.chest, fwd, 9.4), down_ax, 4.5);
+                let q_vl = project(p_vl);
+                let q_vr = project(p_vr);
+                let q_vt = project(p_vt);
+                let mut cb = PathBuilder::new();
+                cb.move_to(q_vl.x, q_vl.y);
+                cb.quad_to(q_col.x, q_col.y - 2.2, q_vr.x, q_vr.y);
+                cb.quad_to(mix(q_vr.x, q_vt.x, 0.48), mix(q_vr.y, q_vt.y, 0.62), q_vt.x, q_vt.y);
+                cb.quad_to(mix(q_vl.x, q_vt.x, 0.48), mix(q_vl.y, q_vt.y, 0.62), q_vl.x, q_vl.y);
+                cb.close();
+                if let Some(cp) = cb.finish() {
+                    pixmap.fill_path(&cp, &col_p, FillRule::Winding, xf, Some(mask));
+                }
+            }
+        }
+        let chest_vis = upright_chest * ss(-0.32, 0.05, chest_cam);
+        if !rolled && chest_vis > 0.02 {
+            // Soft radial snowy-white lower chest cloud BELOW the dark V-collar (zero straight/capsule edges at any angle)
+            let p_lo_top = v_add(v_add(rig.chest, fwd, 10.6), down_ax, 6.0);
+            let p_lo_bot = v_add(v_add(rig.chest, fwd, 9.6), down_ax, 14.2);
+            let p_center = v_lerp(p_lo_top, p_lo_bot, 0.50);
+            let qc = project(p_center);
+            let brisket_p = rad_paint(
+                (qc.x, qc.y),
+                11.5,
+                &[
+                    (0.00, furnish, 0.90 * chest_vis),
+                    (0.42, [244, 242, 238], 0.68 * chest_vis),
+                    (0.76, [212, 214, 220], 0.24 * chest_vis),
+                    (1.00, [178, 182, 190], 0.0),
+                ],
+            );
+            ell_paint(pixmap, p_center, 11.5, 11.5, &brisket_p);
+
+            // Front/3-4 broad soft feathered radial lower-chest puff fusing both white front legs (zero boxy edges!)
+            let front_w = chest_vis * ss(0.0, 0.40, chest_cam);
+            if front_w > 0.02 {
+                let p_l = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, 9.5), down_ax, 8.8);
+                let p_r = v_add(v_add(v_add(rig.chest, fwd, 7.6), side_ax, -9.5), down_ax, 8.8);
+                let ql = project(p_l);
+                let qr = project(p_r);
+                let rad = ((ql.x - qr.x).hypot(ql.y - qr.y) * 0.5 + 4.5).max(12.0);
+                let ruff_p = rad_paint(
+                    (qc.x, qc.y + 0.5),
+                    rad,
+                    &[
+                        (0.00, furnish, 0.88 * front_w),
+                        (0.44, [244, 242, 238], 0.66 * front_w),
+                        (0.76, [212, 214, 220], 0.24 * front_w),
+                        (1.00, [178, 182, 190], 0.0),
+                    ],
+                );
+                ell_paint(pixmap, p_center, rad, rad * 0.88, &ruff_p);
+            }
+        }
+
+        // Layer 3: Near legs (and rolled Pass-A legs) painted cleanly in front of the torso coat
+        for &li in &leg_order {
+            if !front_legs[li] && (rolled || !is_far[li]) {
+                draw_leg(pixmap, li, false, false);
+            }
+        }
+
+        // Smooth RadialGradient round pom-pom ball tail
         if profile.tail_pom_r > 0.0 {
             let tip = rig.tail[rig.tail_n];
-            if vis(tip, PART_TAIL, profile.tail_pom_r * 0.7) {
-                ell_at(pixmap, tip, profile.tail_pom_r * 0.96, profile.tail_pom_r * 0.92, [68, 70, 76], 0.96);
-                ell_at(pixmap, Vec3::new(tip.x - 0.8, tip.y + 1.2, tip.z), profile.tail_pom_r * 0.62, profile.tail_pom_r * 0.58, [116, 120, 127], 0.82);
-                ell_at(pixmap, Vec3::new(tip.x - 1.6, tip.y + 2.2, tip.z), profile.tail_pom_r * 0.34, profile.tail_pom_r * 0.30, [166, 169, 176], 0.72);
+            if vis(tip, PART_TAIL, profile.tail_pom_r * 0.85) {
+                let qt = project(tip);
+                let pom_p = rad_paint(
+                    (qt.x - 1.6, qt.y - 2.0),
+                    profile.tail_pom_r * 1.25,
+                    &[
+                        (0.00, [212, 215, 222], 1.0),
+                        (0.48, [164, 168, 176], 1.0),
+                        (1.00, [116, 120, 128], 1.0),
+                    ],
+                );
+                ell_paint(pixmap, tip, profile.tail_pom_r * 0.96, profile.tail_pom_r * 0.92, &pom_p);
             }
         }
 
-        // Semi-erect high-set folded V-ears with 2-tone shading, silver top ridge & subtle dark fold crease
+        // Base 3D folded ear arch coat (foreground hinged flaps drawn after hd_p)
+        let face_z = rig.head_z.y * SE + rig.head_z.z * CE;
+        let head_x_cam = rig.head_x.y * SE + rig.head_x.z * CE;
+        let hs = profile.head_scale;
+        let away_w = ss(-0.14, -0.42, face_z);
+        let draw_beard = |pixmap: &mut Pixmap| {
+            if face_z <= -0.88 {
+                return;
+            }
+            let beard_vis = vis_body(rig.hp(0.0, -5.6, 26.5), 9.5) || vis_body(rig.hp(0.0, -5.6, 22.0), 8.0);
+            if !beard_vis {
+                return;
+            }
+            // Full boxy deep white Schnauzer beard & white upper throat (stays below dark snout bridge y <= -0.2)
+            let bc = project(rig.hp(0.0, -6.2, 22.8));
+            let beard_p = rad_paint(
+                (bc.x, bc.y - 1.0),
+                19.5 * hs,
+                &[
+                    (0.00, [253, 251, 248], 1.0),
+                    (0.58, [244, 241, 236], 1.0),
+                    (0.86, [226, 228, 232], 1.0),
+                    (1.00, [212, 215, 222], 1.0),
+                ],
+            );
+            // Soft upper cheek-to-beard feather blend
+            for sx in [1.0f32, -1.0f32] {
+                let bf = project(rig.hp(sx * 6.4, -1.8, 20.6));
+                let bf_p = rad_paint(
+                    (bf.x, bf.y),
+                    6.4 * hs,
+                    &[(0.0, [238, 238, 240], 0.42), (1.0, [196, 200, 208], 0.0)],
+                );
+                ell_paint(pixmap, rig.hp(sx * 6.4, -1.8, 20.6), 6.2 * hs, 3.8 * hs, &bf_p);
+            }
+            // Soft white throat curve descending down the front neck above the dark V-collar (Photo 2)
+            let throat_w = upright_chest * (1.0 - away_w);
+            if !rolled && throat_w > 0.02 {
+                let p_th_top = rig.hp(0.0, -12.8, 9.5);
+                let p_th_bot = v_add(v_lerp(rig.neck, rig.chest, 0.58), fwd, 9.2);
+                let tc = project(v_lerp(p_th_top, p_th_bot, 0.45));
+                let throat_p = rad_paint(
+                    (tc.x, tc.y),
+                    16.5 * hs,
+                    &[
+                        (0.00, [250, 248, 244], 0.80 * throat_w),
+                        (0.52, [234, 232, 228], 0.48 * throat_w),
+                        (1.00, [162, 166, 174], 0.0),
+                    ],
+                );
+                cap_to_p(pixmap, p_th_top, p_th_bot, 10.6 * hs, &throat_p);
+            }
+            // A. Upper boxy snout beard capsule (flush to z ~ 30.1 below dark nose-bridge top strip)
+            cap_to_p(pixmap, rig.hp(0.0, -5.4, 14.8), rig.hp(0.0, -5.2, 24.8), 10.6 * hs, &beard_p);
+            // B. Deep boxy lower chin & white upper-throat capsule (Photo 2 square whisker tip + white throat!)
+            cap_to_p(pixmap, rig.hp(0.0, -11.6, 8.6), rig.hp(0.0, -11.2, 24.4), 11.4 * hs, &beard_p);
+            // C. Plump 3D mustache side puffs
+            for sx in [1.0f32, -1.0f32] {
+                ell_paint(pixmap, rig.hp(sx * 6.2, -6.2, 21.4), 6.6 * hs, 5.4 * hs, &beard_p);
+            }
+            // D. Subtle fluffy scalloped boxy front beard contour (front/side views only; hidden when facing away)
+            if away_w < 0.05 {
+                let mut ring = Vec::with_capacity(14);
+                for &(lx, ly, lz) in &[
+                    (0.0f32, -0.8f32, 25.8f32),
+                    (5.2, -1.2, 25.0),
+                    (9.8, -2.8, 24.0),
+                    (13.6, -5.4, 22.8),
+                    (13.0, -9.0, 22.4),
+                    (10.6, -12.6, 22.0),
+                    (5.2, -15.2, 21.6),
+                    (0.0, -15.8, 22.0),
+                    (-5.2, -15.2, 21.6),
+                    (-10.6, -12.6, 22.0),
+                    (-13.0, -9.0, 22.4),
+                    (-13.6, -5.4, 22.8),
+                    (-9.8, -2.8, 24.0),
+                    (-5.2, -1.2, 25.0),
+                ] {
+                    let qp = project(rig.hp(lx, ly, lz));
+                    ring.push((qp.x, qp.y));
+                }
+                let mut bb = PathBuilder::new();
+                let n = ring.len();
+                bb.move_to(0.5 * (ring[n - 1].0 + ring[0].0), 0.5 * (ring[n - 1].1 + ring[0].1));
+                for i in 0..n {
+                    let cur = ring[i];
+                    let nxt = ring[(i + 1) % n];
+                    bb.quad_to(cur.0, cur.1, 0.5 * (cur.0 + nxt.0), 0.5 * (cur.1 + nxt.1));
+                }
+                bb.close();
+                if let Some(bp) = bb.finish() {
+                    pixmap.fill_path(&bp, &beard_p, FillRule::Winding, xf, Some(mask));
+                }
+            }
+        };
+        if away_w > 0.02 {
+            // Facing away: draw muzzle BEHIND the opaque 3D grey back-of-head skull sphere + nape bridge
+            draw_beard(pixmap);
+            let qh = project(rig.head);
+            let sk_rx = (profile.skull[0] * rig.head_x.x).hypot(profile.skull[2] * rig.head_z.x) * hs * 1.04;
+            let sk_ry = profile.skull[1] * hs * 1.03;
+            let back_skull_p = rad_paint(
+                (qh.x, qh.y - 1.5),
+                sk_rx.max(sk_ry) * 1.15,
+                &[
+                    (0.00, [118, 122, 130], away_w),
+                    (0.55, [98, 102, 110], away_w),
+                    (0.80, [86, 90, 98], away_w),
+                    (0.94, [86, 90, 98], away_w * 0.55),
+                    (1.00, [86, 90, 98], 0.0),
+                ],
+            );
+            cap_to_a(pixmap, rig.neck, rig.head, 18.5 * hs, [96, 100, 108], away_w);
+            ell_paint(pixmap, rig.head, sk_rx, sk_ry, &back_skull_p);
+        }
         if profile.folded_ears {
             for (part, side, ep) in [(PART_EAR_L, 1.0f32, pose.ear_l), (PART_EAR_R, -1.0f32, pose.ear_r)] {
-                let mut prev: Option<Vec3> = None;
-                let mut base_pt: Option<Vec3> = None;
-                let mut mid_pt: Option<Vec3> = None;
-                let mut tip_pt: Option<Vec3> = None;
+                let lift = (ep.pitch * 1.45 + ep.splay * 0.40).clamp(-0.18, 1.15);
+                let mut pts2d = Vec::with_capacity(8);
+                let mut widths = Vec::with_capacity(8);
+                let mut any_vis = false;
                 for i in 0..8 {
                     let t = i as f32 / 7.0;
-                    let (lx, ly, lz) = if t < 0.52 {
-                        let u = t / 0.52;
+                    let (lx, ly, lz) = if t < 0.46 {
+                        let u = t / 0.46;
+                        let om = 1.0 - u;
                         (
-                            side * mix(10.6, 15.8, u),
-                            mix(13.2, 20.4, u) + ep.pitch * 1.6 * u,
-                            mix(-1.8, -0.4, u),
+                            side * (om * om * 10.4 + 2.0 * om * u * 16.2 + u * u * 20.2),
+                            om * om * (18.0 + lift * 1.4)
+                                + 2.0 * om * u * (19.4 + lift * 1.8)
+                                + u * u * (14.6 + lift * 1.6),
+                            om * om * 2.2 + 2.0 * om * u * 0.4 + u * u * (-1.8),
                         )
                     } else {
-                        let u = (t - 0.52) / 0.48;
+                        let u = (t - 0.46) / 0.54;
                         (
-                            side * (mix(15.8, 20.6, u) + ep.splay * 3.0 * u),
-                            mix(20.4, 12.4, u) + ep.pitch * 1.2 * (1.0 - u),
-                            mix(-0.4, 5.4, u) + ep.pitch * 2.0 * u,
+                            side * mix(19.0, 14.2 + lift * 3.0, u),
+                            mix(15.8 + lift * 1.6, 12.2 + lift * 3.4, u),
+                            mix(-0.4, 7.6 + lift * 1.6, u),
                         )
                     };
                     let pt = rig.hp(lx, ly, lz);
-                    if i == 0 { base_pt = Some(pt); }
-                    if i == 4 { mid_pt = Some(pt); }
-                    if i == 7 { tip_pt = Some(pt); }
-                    let w = mix(7.2, 3.2, t) * profile.head_scale;
-                    let tone = if t < 0.52 { ear_hinge } else { dark_ear };
                     if vis(pt, part, 6.5) {
-                        if let Some(p0) = prev {
-                            cap_to(pixmap, p0, pt, w, tone);
-                        } else {
-                            ell_at(pixmap, pt, w * 0.52, w * 0.42, tone, 0.96);
-                        }
+                        any_vis = true;
                     }
-                    prev = Some(pt);
+                    let qp = project(pt);
+                    pts2d.push((qp.x, qp.y));
+                    widths.push(mix(3.8, 2.0, t) * hs);
                 }
-                if let (Some(bp), Some(mp)) = (base_pt, mid_pt) {
-                    if vis(mp, part, 6.5) {
-                        let a = project(bp);
-                        let b = project(mp);
-                        let mut rb = PathBuilder::new();
-                        rb.move_to(a.x, a.y - 1.2);
-                        rb.line_to(b.x, b.y - 1.2);
-                        if let Some(rp) = rb.finish() {
-                            pixmap.stroke_path(&rp, &solid_paint([146, 149, 156], 0.68), &round_stroke(1.4), xf, Some(mask));
-                        }
-                    }
+                if !any_vis {
+                    continue;
                 }
-                if let (Some(mp), Some(tp)) = (mid_pt, tip_pt) {
-                    if vis(mp, part, 1.5) && vis(tp, part, 1.5) {
-                        let a = project(mp);
-                        let b = project(tp);
-                        let mut cb = PathBuilder::new();
-                        cb.move_to(a.x, a.y);
-                        cb.line_to(mix(a.x, b.x, 0.78), mix(a.y, b.y, 0.78));
-                        if let Some(cp) = cb.finish() {
-                            pixmap.stroke_path(&cp, &solid_paint([34, 34, 38], 0.28), &round_stroke(1.0), xf, Some(mask));
-                        }
-                    }
+                let mut left_edge = Vec::with_capacity(8);
+                let mut right_edge = Vec::with_capacity(8);
+                for i in 0..8usize {
+                    let (ax, ay) = pts2d[i.saturating_sub(1)];
+                    let (bx, by) = pts2d[(i + 1).min(7)];
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let dl = dx.hypot(dy).max(1e-3);
+                    let (nx, ny) = (-dy / dl, dx / dl);
+                    let hw = widths[i];
+                    left_edge.push((pts2d[i].0 + nx * hw, pts2d[i].1 + ny * hw));
+                    right_edge.push((pts2d[i].0 - nx * hw, pts2d[i].1 - ny * hw));
+                }
+                let mut poly = left_edge;
+                for p in right_edge.into_iter().rev() {
+                    poly.push(p);
+                }
+                let mut eb = PathBuilder::new();
+                let n = poly.len();
+                let start = (0.5 * (poly[n - 1].0 + poly[0].0), 0.5 * (poly[n - 1].1 + poly[0].1));
+                eb.move_to(start.0, start.1);
+                for i in 0..n {
+                    let cur = poly[i];
+                    let nxt = poly[(i + 1) % n];
+                    eb.quad_to(cur.0, cur.1, 0.5 * (cur.0 + nxt.0), 0.5 * (cur.1 + nxt.1));
+                }
+                eb.close();
+                if let Some(ep_path) = eb.finish() {
+                    let ear_grad = lin_paint(
+                        pts2d[0],
+                        pts2d[7],
+                        &[
+                            (0.00, [120, 124, 132], 1.0),
+                            (0.55, [114, 118, 126], 1.0),
+                            (1.00, [106, 110, 118], 1.0),
+                        ],
+                    );
+                    pixmap.fill_path(&ep_path, &ear_grad, FillRule::Winding, xf, Some(mask));
                 }
             }
         }
 
-        // Natural salt-and-pepper crown, parted slate-grey forehead, slim white brows & boxy beard
-        if rig.head_z.y * SE + rig.head_z.z * CE > -0.45 {
-            let hs = profile.head_scale;
-            let skull_vis = vis_body(rig.hp(0.0, 6.0, 16.0), 5.5);
-            let beard_vis = vis_body(rig.hp(0.0, -5.0, 22.0), 5.5);
+        // Dark charcoal skull/eye-mask, dark snout-bridge strip, snowy brows & boxy white beard + white throat (Photo 2)
+        {
+            // Rich dark charcoal head dome & eye-mask over the lighter salt-and-pepper base fur
+            let hd = project(rig.hp(0.0, 4.5, 2.0));
+            let hd_p = rad_paint(
+                (hd.x, hd.y),
+                21.0 * hs,
+                &[
+                    (0.00, [68, 72, 80], 0.88),
+                    (0.62, [92, 96, 104], 0.45),
+                    (1.00, [122, 126, 134], 0.0),
+                ],
+            );
+            ell_paint(pixmap, rig.hp(0.0, 4.5, 2.0), 19.8 * hs, 17.8 * hs, &hd_p);
+        }
+
+        // Foreground hinged folded-ear crease (pure head-fur color inside: open lower-V line + soft under-shadow only)
+        if profile.folded_ears {
+            for (part, side, ep) in [(PART_EAR_L, 1.0f32, pose.ear_l), (PART_EAR_R, -1.0f32, pose.ear_r)] {
+                let lift = (ep.pitch * 1.45 + ep.splay * 0.40).clamp(-0.18, 1.15);
+                let p_in = rig.hp(side * 10.4, 18.0 + lift * 1.4, 2.2);
+                let p_out = rig.hp(side * 20.2, 14.6 + lift * 1.6, -1.8);
+                let p_tip = rig.hp(side * (14.2 + lift * 3.0), 12.2 + lift * 3.4, 7.6 + lift * 1.6);
+                let p_ctr = rig.hp(side * (15.0 + lift * 1.4), 15.6 + lift * 2.0, 4.4 + lift * 0.8);
+                let flap_face = face_z * 0.68 + head_x_cam * side * 0.73;
+                let flap_a = ss(-0.14, 0.22, flap_face) * ss(-0.28, 0.05, face_z);
+                if flap_a <= 0.02 || (!vis(p_tip, part, 5.5) && !vis(p_ctr, part, 5.5)) {
+                    continue;
+                }
+                let q_in = project(p_in);
+                let q_out = project(p_out);
+                let q_tip = project(p_tip);
+
+                let lerp_pt = |a: Pt2d, b: Pt2d, k: f32| (
+                    a.x + (b.x - a.x) * k,
+                    a.y + (b.y - a.y) * k,
+                );
+                let p_start = lerp_pt(q_in, q_tip, 0.08);
+                let p_end = lerp_pt(q_out, q_tip, 0.08);
+                let p_tip_l = lerp_pt(q_tip, q_in, 0.22);
+                let p_tip_r = lerp_pt(q_tip, q_out, 0.22);
+
+                // Layer 1: Soft cast shadow strictly underneath the lower V edge
+                let sh_edge = 0.95 * hs;
+                let sh_dy = 1.45 * hs + lift.max(0.0) * 1.4;
+                let mut shb = PathBuilder::new();
+                shb.move_to(p_start.0, p_start.1 + sh_edge);
+                shb.line_to(p_tip_l.0, p_tip_l.1 + sh_dy);
+                shb.quad_to(q_tip.x, q_tip.y + sh_dy, p_tip_r.0, p_tip_r.1 + sh_dy);
+                shb.line_to(p_end.0, p_end.1 + sh_edge);
+                if let Some(shp) = shb.finish() {
+                    let sh_a = 0.28 * flap_a * (1.0 - 0.30 * lift.max(0.0));
+                    pixmap.stroke_path(&shp, &solid_paint([34, 38, 46], sh_a), &round_stroke(2.1 * hs), xf, Some(mask));
+                }
+
+                // Layer 2: Clean open lower-V inverted-triangle contour line (no top arch, no dark fill)
+                let mut vb = PathBuilder::new();
+                vb.move_to(p_start.0, p_start.1);
+                vb.line_to(p_tip_l.0, p_tip_l.1);
+                vb.quad_to(q_tip.x, q_tip.y, p_tip_r.0, p_tip_r.1);
+                vb.line_to(p_end.0, p_end.1);
+                if let Some(vp) = vb.finish() {
+                    pixmap.stroke_path(&vp, &solid_paint([36, 40, 48], 0.72 * flap_a), &round_stroke(1.25 * hs), xf, Some(mask));
+                }
+            }
+        }
+        if face_z > -0.45 {
+            let skull_vis = vis_body(rig.hp(0.0, 6.0, 14.0), 6.0);
             if skull_vis {
-                // Subtle darker-silver crown sheen ONLY on top (keeps center forehead clean slate-grey)
-                ell_at(pixmap, rig.hp(0.0, 12.8, 4.5), 9.0 * hs, 3.2 * hs, [126, 129, 136], 0.34);
-                // Soft silver-grey eye-socket & lower bridge blend (never bleeds into forehead)
-                ell_at(pixmap, rig.hp(7.4, 2.4, 15.6), 5.4 * hs, 4.2 * hs, [166, 169, 175], 0.50);
-                ell_at(pixmap, rig.hp(-7.4, 2.4, 15.6), 5.4 * hs, 4.2 * hs, [166, 169, 175], 0.50);
-                ell_at(pixmap, rig.hp(0.0, 2.6, 17.2), 3.6 * hs, 2.8 * hs, [180, 183, 188], 0.45);
-                // Two crisp, separated, slim snowy eyebrows
-                ell_at(pixmap, rig.hp(8.0, 8.8, 16.2), 4.6 * hs, 1.8 * hs, [240, 239, 236], 0.88);
-                ell_at(pixmap, rig.hp(-8.0, 8.8, 16.2), 4.6 * hs, 1.8 * hs, [240, 239, 236], 0.88);
-            }
-            if beard_vis {
-                // Soft cool-grey under-shadow for boxy beard volume
-                ell_at(pixmap, rig.hp(0.0, -10.8, 20.6), 11.8 * hs, 6.2 * hs, [192, 193, 196], 0.94);
-                // Long lush snow-white boxy beard & mustache curtains (lowered slightly off eyes)
-                ell_at(pixmap, rig.hp(0.0, -2.8, 24.5), 11.0 * hs, 5.4 * hs, furnish, 1.0);
-                ell_at(pixmap, rig.hp(7.2, -6.8, 23.8), 8.6 * hs, 8.0 * hs, furnish, 1.0);
-                ell_at(pixmap, rig.hp(-7.2, -6.8, 23.8), 8.6 * hs, 8.0 * hs, furnish, 1.0);
-                ell_at(pixmap, rig.hp(0.0, -9.8, 22.8), 11.0 * hs, 6.2 * hs, furnish, 1.0);
+                // Pepper's signature dark salt-and-pepper top-of-snout bridge strip (fade smoothly when facing away!)
+                if away_w < 0.98 {
+                    cap_to_a(pixmap, rig.hp(0.0, 1.0, 13.5), rig.hp(0.0, 0.2, 25.2), 6.8 * hs, [66, 70, 78], 0.88 * (1.0 - away_w));
+                }
+
+                let cr = project(rig.hp(0.0, 13.8, 3.0));
+                let cr_p = rad_paint(
+                    (cr.x, cr.y),
+                    10.5 * hs,
+                    &[(0.0, [176, 180, 188], 0.55), (1.0, [112, 116, 124], 0.0)],
+                );
+                ell_paint(pixmap, rig.hp(0.0, 13.8, 3.0), 10.0 * hs, 4.0 * hs, &cr_p);
+
+                // Soft, slightly shorter cloudy-fur snowy eyebrows with continuous smoothstep depth fade
+                for sx in [1.0f32, -1.0f32] {
+                    let brow_f = head_x_cam * sx * 0.48 + face_z * 0.88;
+                    if brow_f <= 0.02 {
+                        continue;
+                    }
+                    let q_brow = project(rig.hp(sx * 8.0, 10.8, 13.6));
+                    let occ_b = self.depth_at(q_brow.x, q_brow.y, !(1u32 << (PART_BODY as u32)));
+                    let depth_fade = ss(-1.5, 4.5, q_brow.depth - occ_b + 5.5);
+                    let brow_a = ss(0.02, 0.30, brow_f) * depth_fade * 0.92;
+                    if brow_a <= 0.02 {
+                        continue;
+                    }
+                    let p0 = project(rig.hp(sx * 5.2, 9.6, 14.6));
+                    let pm = project(rig.hp(sx * 8.0, 10.7, 13.8));
+                    let p1 = project(rig.hp(sx * 10.6, 9.7, 12.6));
+                    let mut bb = PathBuilder::new();
+                    bb.move_to(p0.x, p0.y);
+                    bb.quad_to(pm.x, pm.y, p1.x, p1.y);
+                    if let Some(bp) = bb.finish() {
+                        pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.22), &round_stroke(4.6 * hs), xf, Some(mask));
+                        pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.42), &round_stroke(3.4 * hs), xf, Some(mask));
+                        pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.72), &round_stroke(2.1 * hs), xf, Some(mask));
+                    }
+                }
             }
         }
+        if away_w <= 0.02 {
+            draw_beard(pixmap);
+        }
 
-        // Pass B: Foreground legs (e.g. upturned BellyUp/SpinFall paws & EarScratch hind leg) painted OVER the beard
+        // Pass B: Foreground legs painted OVER the beard
         for &li in &leg_order {
             if front_legs[li] {
-                draw_leg(pixmap, li, true);
+                draw_leg(pixmap, li, true, false);
             }
         }
     }
@@ -2351,7 +3188,8 @@ impl RigRenderer {
                 profile.eye_el + pose.eyes.look_y.clamp(-1.0, 1.0) * 0.09,
                 0.3,
             );
-            let b = ss(0.08, 0.26, dec(0.0, 0.0).f);
+            let eye_f = dec(0.0, 0.0).f;
+            let b = ss(0.08, 0.26, eye_f);
             if b <= 0.0 {
                 continue;
             }
@@ -2384,10 +3222,11 @@ impl RigRenderer {
             j = mix(j, 0.62, happy);
             u = mix(u, 0.62, happy);
             let y_off = mix(mix(1.2, 0.0, p_cl), -2.0, happy);
+            let side_widen = if profile.furnish.is_some() { mix(1.18, 1.0, ss(0.35, 0.78, eye_f)) } else { 1.0 };
             for k in 0..m {
                 let ang = k as f32 / m as f32 * TAU;
                 let (sa, ca) = ang.sin_cos();
-                let ex = ca * q * mix(1.0, 1.04, happy.max(1.0 - p_cl));
+                let ex = ca * q * mix(1.0, 1.04, happy.max(1.0 - p_cl)) * side_widen;
                 let ey = y_off + q * (if sa > 0.0 { j * sa } else { -u * sa } - if sa > 0.0 { d * ca * sa } else { 0.0 });
                 pts.push(dec(ex, ey));
             }
@@ -2405,14 +3244,38 @@ impl RigRenderer {
                         pb.close();
                         if let Some(fp) = pb.finish() {
                             pixmap.fill_path(&fp, &solid_paint(pupil, b), FillRule::Winding, xf, None);
+                            // Deep glossy button eyes with clipped warm espresso lower iris gradient
+                            if profile.furnish.is_some() {
+                                let ic = dec(0.0, -1.5);
+                                if ic.ok {
+                                    let ir = profile.eye_r * 1.05;
+                                    let mut iris_paint = Paint { anti_alias: true, ..Paint::default() };
+                                    if let Some(sh) = RadialGradient::new(
+                                        Point::from_xy(ic.u, ic.v),
+                                        Point::from_xy(ic.u, ic.v),
+                                        ir,
+                                        vec![
+                                            GradientStop::new(0.0, Color::from_rgba8(126, 78, 42, (b * 0.72 * 255.0).round() as u8)),
+                                            GradientStop::new(0.55, Color::from_rgba8(74, 43, 22, (b * 0.36 * 255.0).round() as u8)),
+                                            GradientStop::new(1.0, Color::from_rgba8(20, 17, 16, 0)),
+                                        ],
+                                        SpreadMode::Pad,
+                                        Transform::identity(),
+                                    ) {
+                                        iris_paint.shader = sh;
+                                        pixmap.fill_path(&fp, &iris_paint, FillRule::Winding, xf, None);
+                                    }
+                                }
+                            }
                         }
                     }
-                    // Deep glossy black button eyes with crisp dual catchlights
+                    // Crisp dual catchlights scaled cleanly at grazing profile angles
                     if profile.furnish.is_some() {
+                        let gl_s = mix(0.76, 1.0, ss(0.32, 0.72, eye_f));
                         let gl = dec(-side * 1.15, 1.25);
                         if gl.ok {
                             let mut gb = PathBuilder::new();
-                            gb.push_circle(gl.u, gl.v, 1.55);
+                            gb.push_circle(gl.u, gl.v, 1.45 * gl_s);
                             if let Some(gp) = gb.finish() {
                                 pixmap.fill_path(&gp, &solid_paint([255, 255, 255], b * 0.98), FillRule::Winding, xf, None);
                             }
@@ -2420,9 +3283,9 @@ impl RigRenderer {
                         let g2 = dec(side * 1.1, -1.1);
                         if g2.ok {
                             let mut g2b = PathBuilder::new();
-                            g2b.push_circle(g2.u, g2.v, 0.55);
+                            g2b.push_circle(g2.u, g2.v, 0.52 * gl_s);
                             if let Some(g2p) = g2b.finish() {
-                                pixmap.fill_path(&g2p, &solid_paint([255, 255, 255], b * 0.90), FillRule::Winding, xf, None);
+                                pixmap.fill_path(&g2p, &solid_paint([255, 255, 255], b * 0.88), FillRule::Winding, xf, None);
                             }
                         }
                     }
@@ -2430,79 +3293,98 @@ impl RigRenderer {
             }
             stroke_decal(pixmap, &pts, true, profile.eye_w * mix(1.0, 1.12, happy), h_min, col, b, xf);
 
-            // 3 fine extra-long sweeping jet-black eyelashes extending past the face silhouette + soft white brow highlight
-            if let Some(furnish) = profile.furnish {
-                let face_fade = ss(0.22, 0.48, dec(0.0, 0.0).f);
-                let front_face = ss(0.18, 0.55, rig.head_z.y * SE + rig.head_z.z * CE);
-                let lash_a = b * face_fade * front_face * 0.98;
+            // ONE fine tapered sweeping jet-black eyelash line per eye (clearly visible in side profile too)
+            if profile.furnish.is_some() {
+                let face_z_raw = rig.head_z.y * SE + rig.head_z.z * CE;
+                let prof = 1.0 - ss(0.15, 0.55, face_z_raw.abs());
+                let lash_a = b * ss(0.10, 0.32, eye_f) * 0.96;
                 if (lid_mode <= 0.5 || happy > 0.5) && lash_a > 0.02 {
-                    let lash_col = [18u8, 14, 13];
-                    for (ax, ay, cx_h, cy_h, cz_h, bx_h, by_h, bz_h, w) in [
-                        (1.8f32, 2.3f32, 13.5f32, 4.4f32, 18.2f32, 21.8f32, 6.0f32, 18.8f32, 1.05f32),
-                        (2.6, 1.2, 12.8, 2.8, 18.2, 19.8, 4.0, 18.6, 0.80),
-                        (2.8, 0.2, 11.8, 1.6, 17.8, 17.5, 2.2, 18.0, 0.62),
-                    ] {
-                        let pa = dec(side * ax, ay);
-                        if pa.ok {
-                            let pc = project(rig.hp(side * cx_h, cy_h, cz_h));
-                            let pb = project(rig.hp(side * bx_h, by_h, bz_h));
-                            let mut lb = PathBuilder::new();
-                            lb.move_to(pa.u, pa.v);
-                            lb.quad_to(pc.x, pc.y, pb.x, pb.y);
-                            if let Some(lp) = lb.finish() {
-                                pixmap.stroke_path(&lp, &solid_paint(lash_col, lash_a), &round_stroke(w), xf, None);
-                            }
+                    let pa = dec(side * 1.5, 1.8);
+                    if pa.ok {
+                        // In side profile, sweep UP and BACK toward the temple (z: 13 -> 4) instead of toward the camera
+                        let pc = project(rig.hp(side * 13.8, mix(5.2, 6.4, prof), mix(15.8, 9.2, prof)));
+                        let pb = project(rig.hp(side * mix(22.4, 15.6, prof), mix(5.8, 9.8, prof), mix(16.6, 4.2, prof)));
+                        let mut left_e = Vec::with_capacity(10);
+                        let mut right_e = Vec::with_capacity(10);
+                        for i in 0..=9usize {
+                            let t = i as f32 / 9.0;
+                            let k = 1.0 - t;
+                            let qx = k * k * pa.u + 2.0 * k * t * pc.x + t * t * pb.x;
+                            let qy = k * k * pa.v + 2.0 * k * t * pc.y + t * t * pb.y;
+                            let tx = 2.0 * k * (pc.x - pa.u) + 2.0 * t * (pb.x - pc.x);
+                            let ty = 2.0 * k * (pc.y - pa.v) + 2.0 * t * (pb.y - pc.y);
+                            let tl = tx.hypot(ty).max(1e-3);
+                            let (nx, ny) = (-ty / tl, tx / tl);
+                            let hw = mix(0.68, 0.12, t * t);
+                            left_e.push((qx + nx * hw, qy + ny * hw));
+                            right_e.push((qx - nx * hw, qy - ny * hw));
                         }
-                    }
-                }
-                let p_in = dec(-side * 2.2, 5.6);
-                let p_mid = dec(side * 0.8, 6.7);
-                let p_out = dec(side * 4.6, 5.8);
-                let brow_a = b * face_fade * front_face * 0.90;
-                if p_in.ok && p_mid.ok && p_out.ok && brow_a > 0.02 {
-                    let mut eb = PathBuilder::new();
-                    eb.move_to(p_in.u, p_in.v);
-                    eb.quad_to(p_mid.u, p_mid.v, p_out.u, p_out.v);
-                    if let Some(ep) = eb.finish() {
-                        pixmap.stroke_path(&ep, &solid_paint(furnish, brow_a), &round_stroke(1.9), xf, None);
+                        let mut lb = PathBuilder::new();
+                        lb.move_to(left_e[0].0, left_e[0].1);
+                        for &(x, y) in &left_e[1..] {
+                            lb.line_to(x, y);
+                        }
+                        for &(x, y) in right_e.iter().rev() {
+                            lb.line_to(x, y);
+                        }
+                        lb.close();
+                        if let Some(lp) = lb.finish() {
+                            pixmap.fill_path(&lp, &solid_paint([18, 14, 13], lash_a), FillRule::Winding, xf, None);
+                        }
                     }
                 }
             }
         }
 
-        // Shiny black button nose below eye line + dignified closed mouth + conditional tongue
+        // Exact 3D-projected ellipsoid button nose + profile-gated closed mouth + conditional tongue
         if profile.furnish.is_some() {
             let face_z = rig.head_z.y * SE + rig.head_z.z * CE;
-            if face_z > -0.55 {
-                let na = ss(-0.55, -0.15, face_z);
-                let np = project(rig.hp(0.0, -1.6, 30.8));
-                let mut nb = PathBuilder::new();
-                for i in 0..20 {
-                    let a = i as f32 / 20.0 * TAU;
-                    let px = np.x + a.cos() * 4.4;
-                    let py = np.y + a.sin() * 3.1;
-                    if i == 0 { nb.move_to(px, py); } else { nb.line_to(px, py); }
+            let proj_ell_path = |center: Vec3, rx: f32, ry: f32, rz: f32| -> Option<SkPath> {
+                let c = project(center);
+                let ax = (rig.head_x.x * rx, (rig.head_x.z * SE - rig.head_x.y * CE) * rx);
+                let ay = (rig.head_y.x * ry, (rig.head_y.z * SE - rig.head_y.y * CE) * ry);
+                let az = (rig.head_z.x * rz, (rig.head_z.z * SE - rig.head_z.y * CE) * rz);
+                let cxx = ax.0 * ax.0 + ay.0 * ay.0 + az.0 * az.0;
+                let cxy = ax.0 * ax.1 + ay.0 * ay.1 + az.0 * az.1;
+                let cyy = ax.1 * ax.1 + ay.1 * ay.1 + az.1 * az.1;
+                let mut pb = PathBuilder::new();
+                for i in 0..24 {
+                    let a = i as f32 / 24.0 * TAU;
+                    let (st, ct) = a.sin_cos();
+                    let gx = cxx * ct + cxy * st;
+                    let gy = cxy * ct + cyy * st;
+                    let denom = (gx * ct + gy * st).max(1e-6).sqrt();
+                    let px = c.x + gx / denom;
+                    let py = c.y + gy / denom;
+                    if i == 0 { pb.move_to(px, py); } else { pb.line_to(px, py); }
                 }
-                nb.close();
-                if let Some(fp) = nb.finish() {
+                pb.close();
+                pb.finish()
+            };
+            if face_z > -0.35 {
+                let na = ss(-0.35, -0.05, face_z);
+                if let Some(fp) = proj_ell_path(rig.hp(0.0, -1.4, 29.0), 4.1, 2.6, 2.5) {
                     pixmap.fill_path(&fp, &solid_paint([22, 19, 18], na), FillRule::Winding, xf, None);
                 }
-                let mut hb = PathBuilder::new();
-                hb.push_circle(np.x - 1.25, np.y - 0.95, 1.1);
-                if let Some(hp) = hb.finish() {
-                    pixmap.fill_path(&hp, &solid_paint([196, 192, 188], na * 0.88), FillRule::Winding, xf, None);
+                if let Some(hp) = proj_ell_path(
+                    rig.hp(-0.75 * face_z.clamp(-1.0, 1.0), -0.5, 29.6),
+                    1.40,
+                    0.82,
+                    0.82,
+                ) {
+                    pixmap.fill_path(&hp, &solid_paint([255, 245, 235], na * 0.72), FillRule::Winding, xf, None);
                 }
-                // Small downward-curving puppy mouth line tucked under lowered nose
-                if pose.mouth_open <= 0.03 && face_z > -0.15 {
-                    let ma = ss(-0.15, 0.25, face_z);
-                    let mp = project(rig.hp(0.0, -7.8, 27.8));
-                    let ml = project(rig.hp(2.0, -8.8, 27.2));
-                    let mr = project(rig.hp(-2.0, -8.8, 27.2));
+                // Gentle tiny downward-curving puppy mouth line (front/3-4 only to keep side profile beard clean)
+                if pose.mouth_open <= 0.03 && face_z > 0.30 {
+                    let ma = ss(0.30, 0.55, face_z);
+                    let mp = project(rig.hp(0.0, -8.4, 27.6));
+                    let ml = project(rig.hp(1.55, -8.75, 27.2));
+                    let mr = project(rig.hp(-1.55, -8.75, 27.2));
                     let mut mb = PathBuilder::new();
                     mb.move_to(ml.x, ml.y);
-                    mb.quad_to(mp.x, mp.y - 1.1, mr.x, mr.y);
+                    mb.quad_to(mp.x, mp.y - 0.50, mr.x, mr.y);
                     if let Some(mp_p) = mb.finish() {
-                        pixmap.stroke_path(&mp_p, &solid_paint([52, 46, 44], ma * 0.88), &round_stroke(0.95), xf, None);
+                        pixmap.stroke_path(&mp_p, &solid_paint([62, 54, 52], ma * 0.78), &round_stroke(0.82), xf, None);
                     }
                 }
             }
@@ -2510,9 +3392,9 @@ impl RigRenderer {
             if tongue > 0.05 && pose.mouth_open <= 0.03 && face_z > -0.35 {
                 let ta = ss(-0.35, 0.05, face_z);
                 if tongue > 0.72 {
-                    let mp = project(rig.hp(0.0, -8.6, 27.6));
-                    let ml = project(rig.hp(4.0, -8.0, 26.9));
-                    let mr = project(rig.hp(-4.0, -8.0, 26.9));
+                    let mp = project(rig.hp(0.0, -8.6, 27.4));
+                    let ml = project(rig.hp(4.0, -8.0, 26.8));
+                    let mr = project(rig.hp(-4.0, -8.0, 26.8));
                     let mut gb = PathBuilder::new();
                     gb.move_to(ml.x, ml.y);
                     gb.quad_to(mp.x, mp.y + 2.2, mr.x, mr.y);
@@ -2520,7 +3402,7 @@ impl RigRenderer {
                         pixmap.stroke_path(&gp, &solid_paint([68, 36, 42], ta * 0.9), &round_stroke(1.8), xf, None);
                     }
                 }
-                let tp = project(rig.hp(0.0, -10.0 - 1.5 * tongue, 27.4));
+                let tp = project(rig.hp(0.0, -10.0 - 1.5 * tongue, 27.2));
                 let rx = if tongue > 0.72 { 3.2 } else { 2.9 };
                 let ry = if tongue > 0.72 { 4.0 * tongue + 1.0 } else { 3.2 * tongue + 0.8 };
                 let mut tb = PathBuilder::new();
@@ -2729,7 +3611,7 @@ impl RigRenderer {
 
         // Exact 3D mouth anchor for layered ball-in-mouth rendering (Schnauzer only)
         let mouth_anchor = if held_toy.is_some() && pet.is_dog() {
-            let mp = project(rig.hp(0.0, -12.6, 32.0));
+            let mp = project(rig.hp(0.0, -12.0, 30.8));
             let face_z = rig.head_z.y * SE + rig.head_z.z * CE;
             Some((cx + mp.x * scale, cy + mp.y * scale, face_z))
         } else {
@@ -2773,12 +3655,13 @@ impl RigRenderer {
             if let Some(mut mask) = Mask::new(pixmap.width(), pixmap.height()) {
                 mask.fill_path(p, FillRule::Winding, true, xf);
                 self.draw_schnauzer_coat(pixmap, &rig, pose, &profile, furnish, xf, &mask);
+                self.draw_lit_shading(pixmap, scale, xf, &mask);
             }
         }
 
-        // Pass 2c: Crisp 2D anime ink outline inside the white sticker border (clean anime sticker ink style)
-        if let (Some(ink), Some(ref p)) = (profile.ink, &fur_path) {
-            pixmap.stroke_path(p, &solid_paint(ink, 0.94), &round_stroke(1.85), xf, None);
+        // Pass 2c: Scheme A soft graphite contour inside the white die-cut sticker (3D figurine aesthetic)
+        if let (Some(_ink), Some(ref p)) = (profile.ink, &fur_path) {
+            pixmap.stroke_path(p, &solid_paint([52, 55, 62], 0.42), &round_stroke(0.85), xf, None);
         }
 
         // Pass 2d: Front/side held ball layered between lower chin and upper mustache/nose
@@ -2804,10 +3687,10 @@ impl RigRenderer {
                         }
                     };
                     // Subtle upper-lip contact shadow + snowy upper mustache clasping top of ball cleanly below nose
-                    draw_clasp(pixmap, rig.hp(0.0, -7.2, 29.8), 6.2 * hs, 2.0 * hs, [56, 48, 46], 0.42);
-                    draw_clasp(pixmap, rig.hp(5.2, -5.6, 28.8), 5.8 * hs, 3.8 * hs, furnish, 0.99);
-                    draw_clasp(pixmap, rig.hp(-5.2, -5.6, 28.8), 5.8 * hs, 3.8 * hs, furnish, 0.99);
-                    draw_clasp(pixmap, rig.hp(0.0, -4.8, 29.4), 5.6 * hs, 3.4 * hs, furnish, 0.99);
+                    draw_clasp(pixmap, rig.hp(0.0, -7.2, 29.2), 6.2 * hs, 2.0 * hs, [56, 48, 46], 0.42);
+                    draw_clasp(pixmap, rig.hp(5.2, -5.6, 28.2), 5.8 * hs, 3.8 * hs, furnish, 0.99);
+                    draw_clasp(pixmap, rig.hp(-5.2, -5.6, 28.2), 5.8 * hs, 3.8 * hs, furnish, 0.99);
+                    draw_clasp(pixmap, rig.hp(0.0, -4.8, 28.8), 5.6 * hs, 3.4 * hs, furnish, 0.99);
                 }
             }
         }
@@ -3427,6 +4310,216 @@ pub fn render_schnauzer_qa_angles(dir: &Path) -> Result<(), String> {
         (ClipId::IconPawStretch, 0.20, 75.0), (ClipId::IconPawStretch, 0.50, 75.0), (ClipId::IconPawStretch, 0.75, 75.0), (ClipId::IconPawStretch, 0.50, 45.0),
     ])?;
 
+    // 4x2 high-magnification close-up sheet (scale=2.55, ~3x desktop zoom) for visual craft review
+    let (cw3, ch3) = (320u32, 300u32);
+    let mut cu_pm = Pixmap::new(cw3 * 4, ch3 * 2).ok_or_else(|| "failed to allocate qa_6_closeup_3x".to_string())?;
+    cu_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut grid_pb = PathBuilder::new();
+    for c in 1..4 {
+        grid_pb.move_to(c as f32 * cw3 as f32, 0.0);
+        grid_pb.line_to(c as f32 * cw3 as f32, (ch3 * 2) as f32);
+    }
+    grid_pb.move_to(0.0, ch3 as f32);
+    grid_pb.line_to((cw3 * 4) as f32, ch3 as f32);
+    if let Some(gp) = grid_pb.finish() {
+        cu_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let closeup_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Idle, 0.00, 0.0),
+        (ClipId::Idle, 0.00, -45.0),
+        (ClipId::Idle, 0.00, -85.0),
+        (ClipId::Sit, 0.00, -35.0),
+        (ClipId::DogStretch, 0.50, -45.0),
+        (ClipId::BellyUp, 0.25, 0.0),
+        (ClipId::IconPawStretch, 0.50, -45.0),
+        (ClipId::Sleep, 0.20, -45.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in closeup_items.iter().enumerate() {
+        let col = (idx % 4) as f32;
+        let row = (idx / 4) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut cu_pm, &pose, PetId::Schnauzer, cx, cy, 2.55, false);
+    }
+    cu_pm.save_png(dir.join("qa_6_closeup_3x.png")).map_err(|e| e.to_string())?;
+
+    // 4x1 close-up dynamic ear-flap bounce strip (rest -> run down -> run lifted -> leap peak lifted)
+    let mut eb_pm = Pixmap::new(cw3 * 4, ch3).ok_or_else(|| "failed to allocate qa_7_ear_bounce".to_string())?;
+    eb_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut eb_grid = PathBuilder::new();
+    for c in 1..4 {
+        eb_grid.move_to(c as f32 * cw3 as f32, 0.0);
+        eb_grid.line_to(c as f32 * cw3 as f32, ch3 as f32);
+    }
+    if let Some(gp) = eb_grid.finish() {
+        eb_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let ear_bounce_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Idle, 0.00, 0.0),
+        (ClipId::Run, 0.08, -25.0),
+        (ClipId::Run, 0.58, -25.0),
+        (ClipId::IconLeap, 0.50, -35.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in ear_bounce_items.iter().enumerate() {
+        let cx = idx as f32 * cw3 as f32 + cw3 as f32 * 0.5;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        let sc = if *clip == ClipId::IconLeap { 2.05 } else { 2.55 };
+        let cy = ch3 as f32 * 0.78 + pose.root.y * sc * CE;
+        renderer.render_at(&mut eb_pm, &pose, PetId::Schnauzer, cx, cy, sc, false);
+    }
+    eb_pm.save_png(dir.join("qa_7_ear_bounce.png")).map_err(|e| e.to_string())?;
+
+    // 4x2 close-up sheet for gait leg occlusion (Row 0) & lying sleep/sploot pom-pom tail (Row 1)
+    let mut gs_pm = Pixmap::new(cw3 * 4, ch3 * 2).ok_or_else(|| "failed to allocate qa_8_gait_sleep".to_string())?;
+    gs_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut gs_grid = PathBuilder::new();
+    for c in 1..4 {
+        gs_grid.move_to(c as f32 * cw3 as f32, 0.0);
+        gs_grid.line_to(c as f32 * cw3 as f32, (ch3 * 2) as f32);
+    }
+    gs_grid.move_to(0.0, ch3 as f32);
+    gs_grid.line_to((cw3 * 4) as f32, ch3 as f32);
+    if let Some(gp) = gs_grid.finish() {
+        gs_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let gait_sleep_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Run, 0.08, -45.0),
+        (ClipId::Run, 0.58, -45.0),
+        (ClipId::Run, 0.30, -90.0),
+        (ClipId::Walk, 0.25, -75.0),
+        (ClipId::Sleep, 0.20, 0.0),
+        (ClipId::Sleep, 0.20, -45.0),
+        (ClipId::Sleep, 0.20, -90.0),
+        (ClipId::Sploot, 0.25, -45.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in gait_sleep_items.iter().enumerate() {
+        let col = (idx % 4) as f32;
+        let row = (idx / 4) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut gs_pm, &pose, PetId::Schnauzer, cx, cy, 2.40, false);
+    }
+    gs_pm.save_png(dir.join("qa_8_gait_sleep.png")).map_err(|e| e.to_string())?;
+
+    // 4x3 close-up sheet verifying all 5 user-reported live desktop bugs
+    let mut ub_pm = Pixmap::new(cw3 * 4, ch3 * 3).ok_or_else(|| "failed to allocate qa_9_user_bugs".to_string())?;
+    ub_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut ub_grid = PathBuilder::new();
+    for c in 1..4 {
+        ub_grid.move_to(c as f32 * cw3 as f32, 0.0);
+        ub_grid.line_to(c as f32 * cw3 as f32, (ch3 * 3) as f32);
+    }
+    for r in 1..3 {
+        ub_grid.move_to(0.0, r as f32 * ch3 as f32);
+        ub_grid.line_to((cw3 * 4) as f32, r as f32 * ch3 as f32);
+    }
+    if let Some(gp) = ub_grid.finish() {
+        ub_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let user_bug_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Walk, 0.00, -90.0),
+        (ClipId::Walk, 0.25, -90.0),
+        (ClipId::Walk, 0.50, -90.0),
+        (ClipId::Walk, 0.75, -90.0),
+        (ClipId::Walk, 0.20, 120.0),
+        (ClipId::Walk, 0.55, 130.0),
+        (ClipId::Run, 0.35, -125.0),
+        (ClipId::Walk, 0.20, -135.0),
+        (ClipId::Sit, 0.15, -45.0),
+        (ClipId::Sit, 0.50, -45.0),
+        (ClipId::Sit, 0.75, -55.0),
+        (ClipId::Sploot, 0.25, -50.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in user_bug_items.iter().enumerate() {
+        let col = (idx % 4) as f32;
+        let row = (idx / 4) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut ub_pm, &pose, PetId::Schnauzer, cx, cy, 2.35, false);
+    }
+    ub_pm.save_png(dir.join("qa_9_user_bugs.png")).map_err(|e| e.to_string())?;
+
+    // 2x2 left-vs-right profile symmetry check (+90° right vs -90° left)
+    let mut lr_pm = Pixmap::new(cw3 * 2, ch3 * 2).ok_or_else(|| "failed to allocate qa_10_lr_symmetry".to_string())?;
+    lr_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut lr_grid = PathBuilder::new();
+    lr_grid.move_to(cw3 as f32, 0.0);
+    lr_grid.line_to(cw3 as f32, (ch3 * 2) as f32);
+    lr_grid.move_to(0.0, ch3 as f32);
+    lr_grid.line_to((cw3 * 2) as f32, ch3 as f32);
+    if let Some(gp) = lr_grid.finish() {
+        lr_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let lr_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Idle, 0.00, 90.0),
+        (ClipId::Idle, 0.00, -90.0),
+        (ClipId::Walk, 0.25, 90.0),
+        (ClipId::Walk, 0.25, -90.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in lr_items.iter().enumerate() {
+        let col = (idx % 2) as f32;
+        let row = (idx / 2) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut lr_pm, &pose, PetId::Schnauzer, cx, cy, 2.55, false);
+    }
+    lr_pm.save_png(dir.join("qa_10_lr_symmetry.png")).map_err(|e| e.to_string())?;
+
+    // 4x3 diagonal-downward walk leg depth & occlusion check (±45°, -30°, -60°, Run -45°)
+    let mut dd_pm = Pixmap::new(cw3 * 4, ch3 * 3).ok_or_else(|| "failed to allocate qa_11_diag_down_walk".to_string())?;
+    dd_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut dd_grid = PathBuilder::new();
+    for c in 1..4 {
+        dd_grid.move_to(c as f32 * cw3 as f32, 0.0);
+        dd_grid.line_to(c as f32 * cw3 as f32, (ch3 * 3) as f32);
+    }
+    for r in 1..3 {
+        dd_grid.move_to(0.0, r as f32 * ch3 as f32);
+        dd_grid.line_to((cw3 * 4) as f32, r as f32 * ch3 as f32);
+    }
+    if let Some(gp) = dd_grid.finish() {
+        dd_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let dd_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Walk, 0.00, -45.0),
+        (ClipId::Walk, 0.25, -45.0),
+        (ClipId::Walk, 0.50, -45.0),
+        (ClipId::Walk, 0.75, -45.0),
+        (ClipId::Walk, 0.00, 45.0),
+        (ClipId::Walk, 0.25, 45.0),
+        (ClipId::Walk, 0.50, 45.0),
+        (ClipId::Walk, 0.75, 45.0),
+        (ClipId::Walk, 0.65, -25.0),
+        (ClipId::Walk, 0.15, 25.0),
+        (ClipId::Walk, 0.25, -35.0),
+        (ClipId::Walk, 0.75, 35.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in dd_items.iter().enumerate() {
+        let col = (idx % 4) as f32;
+        let row = (idx / 4) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut dd_pm, &pose, PetId::Schnauzer, cx, cy, 2.35, false);
+    }
+    dd_pm.save_png(dir.join("qa_11_diag_down_walk.png")).map_err(|e| e.to_string())?;
+
     // 2x2 showcase of the Schnauzer holding her coral-orange holey ball cleanly in her mouth
     let mut mp_pm = Pixmap::new(520, 480).ok_or_else(|| "failed to allocate qa_mouth_ball".to_string())?;
     mp_pm.fill(Color::from_rgba8(234, 234, 234, 255));
@@ -3766,5 +4859,54 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{} flicker failures", failures.len());
+    }
+
+    #[test]
+    fn schnauzer_left_right_profile_silhouette_is_mirror_symmetric() {
+        let mut r = RigRenderer::new();
+        let make_pose = |yaw_deg: f32| {
+            let mut p = PetPose::rest();
+            p.pelvis.y = 28.0;
+            p.pelvis.z = -16.5;
+            p.chest.y = 29.5;
+            p.chest.z = 14.0;
+            p.head.y = 53.0;
+            p.head.z = 23.0;
+            p.head.yaw = 0.0;
+            p.head.roll = 0.0;
+            p.head.pitch = 3.0 * DEG;
+            p.tail.lift = 50.0 * DEG;
+            p.tail.curl_up = 55.0 * DEG;
+            p.tail.side = 0.0;
+            p.tail.curl_side = 0.0;
+            p.root.yaw = yaw_deg * DEG;
+            p
+        };
+        let mut pm_r = Pixmap::new(240, 240).unwrap();
+        let mut pm_l = Pixmap::new(240, 240).unwrap();
+        r.render_frame(&mut pm_r, &make_pose(90.0), PetId::Schnauzer, 120.0, 170.0, 2.0, false);
+        r.render_frame(&mut pm_l, &make_pose(-90.0), PetId::Schnauzer, 120.0, 170.0, 2.0, false);
+        let dr = pm_r.data();
+        let dl = pm_l.data();
+        let mut mismatch = 0usize;
+        let mut union = 0usize;
+        for y in 0..130usize {
+            for x in 0..240usize {
+                let ar = dr[(y * 240 + x) * 4 + 3] > 128;
+                let al = dl[(y * 240 + (239 - x)) * 4 + 3] > 128;
+                if ar || al {
+                    union += 1;
+                    if ar != al {
+                        mismatch += 1;
+                    }
+                }
+            }
+        }
+        let ratio = mismatch as f32 / union.max(1) as f32;
+        assert!(
+            union > 1000 && ratio < 0.01,
+            "left/right profile head silhouette mismatch too high: {mismatch}/{union} ({:.2}%)",
+            ratio * 100.0
+        );
     }
 }

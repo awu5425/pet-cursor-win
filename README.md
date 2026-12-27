@@ -4,18 +4,19 @@
 
 > **致谢与原版官网引流**：本项目创意与基础架构受原版网页 **Cat Cursor** 启发。为尊重原作者创作，本公开版仅保留原创**雪纳瑞**形象（已移除黑猫/橘猫预设及猫叫音频）。想体验原版超可爱的黑猫 / 橘猫鼠标，请直接访问原作者 **Bitan Paul** 的官方网站 👉 **[cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)**（X: [@bitan_builds](https://x.com/bitan_builds)）。
 
-> **说明**：本公开版（`v0.2.0`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
+> **说明**：本公开版（`v0.3.0`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
 
 ## 实机动作预览
 
-![Pet Cursor 雪纳瑞 8 动作演示](docs/assets/pet_cursor_2x4.gif)
+![Pet Cursor 雪纳瑞 8 动作演示（2 倍大图版）](docs/assets/pet_cursor_2x4.gif)
 
 ## 下载与安装（Windows）
 
-前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.2.0`：
+前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.3.0`：
 
-- **安装版（推荐）**：`PetCursor-Setup-v0.2.0.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程（含旧版 `cat-cursor.exe`）并安全还原系统光标。
-- **便携版**：`PetCursor-Portable-v0.2.0-win64.zip` — 解压即用，含 `pet-cursor.exe` 与一键启动 / 恢复 `.bat` 脚本。
+- **安装版（推荐）**：`PetCursor-Setup-v0.3.0.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程（含旧版 `cat-cursor.exe`）并安全还原系统光标。
+- **便携版**：`PetCursor-Portable-v0.3.0-win64.zip` — 解压即用，含 `pet-cursor.exe` 与一键启动 / 恢复 `.bat` 脚本。
+- **托盘一键检查更新**：右键系统托盘图标 → 「检查更新 (Update · v0.3.0)」，后台自动检测最新 Release 并可一键下载启动安装程序。
 - **本地打包安装包**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后执行 `iscc installer\pet-cursor.iss`（输出至 `dist\`）。
 
 ## 致谢原作者（Credits & Acknowledgments）
@@ -25,10 +26,15 @@
 
 ## 雪纳瑞外观与专属玩法
 
-### 外观设计
-- **椒盐灰多层渐变毛色**：背部深灰鞍斑、侧腹银灰过渡、珍珠灰腹部与奶白色胸毛。
-- **标志性面部细节**：雪白络腮胡与眉毛、细长翘睫毛、半立折耳、圆球形短尾（开心时会高频摇尾巴）、厚实墩墩腿毛与柔和动漫描边。
+### 外观设计与 `v0.3.0` 精修亮点
+- **3D 柔光手办质感 & 逐像素 Z-buffer 平滑融合**：躯干与四肢改用细分网格的逐像素 3D Z-buffer 毛层渲染（跨部位柔化深度融合 + 遮罩分离模糊 + 5×5 距离加权折痕），消除旧版 2D 分层产生的黑弧线、锯齿与背面斜线。
+- **椒盐灰多层渐变毛色**：背部深灰鞍斑、侧腹银灰过渡、珍珠灰腹部与奶白色胸毛，正后背坐姿喘气渐变自然连续。
+- **标志性面部细节**：雪白络腮胡与对称侧颜眉骨转折、自然远侧眉毛随视角平滑过渡、单线翘睫毛、随跑动起伏的倒三角折耳、立卧均清晰可见的圆球形银尾（开心时会高频摇尾巴）、厚实墩墩白腿与双前爪趾线。
+- **雪纳瑞专属紧凑防交叉步态**：采用 `DOG_WALK_STRIDE = 26.0` 与步幅限幅，斜向下、斜向上慢走时前后腿清晰分离、绝不交叉对调。
+- **桌面图标外沿精准搭爪**：校准 `IconPawStretch` 停靠间距（`30.0 * sc`），双前爪恰好搭在图标外沿。
 - **专属玩具**：**珊瑚橙紫孔洞洞球（Holey Ball）**（默认）与 **网球（Tennis Ball）**。
+- **托盘一键检查更新**：右下角托盘右键新增「检查更新 (Update · v0.3.0)」，零新增依赖，自动检测 GitHub Releases 最新版并可一键下载安装。
+- **2 倍大图演示 GIF**：README 预览图升级为 2× 放大比例的 8 动作循环动图（`--promo-2x4` 生成）。
 
 ### 玩球模式（Play Ball Mode）
 在托盘菜单开启「玩球模式」（或按 `Ctrl + Alt + B`）后，鼠标不再牵着小狗跑，而是变为你的抛球之手——左键按住洞洞球顺着滑动轨迹拖拽并甩出，松手按真实抛物线（重力 + 空气阻力 + 地面弹跳 + 边界反弹）飞出：
@@ -60,7 +66,7 @@
 - **`Ctrl + Alt + C`**：快速开关。
 - **`Ctrl + Alt + B`**：切换玩球模式（原地待命接抛球）。
 - **托盘左键单击**：快速开关。
-- **托盘右键菜单**：顶置「一键恢复原始鼠标」，支持切换指针模式、音效开关、洞洞球显示、**玩球模式**、**桌面图标互动**、尺寸（小 / 中 / 大）、骨骼调试与「汪一下 (Woof!)」。
+- **托盘右键菜单**：顶置「一键恢复原始鼠标」，支持切换指针模式、音效开关、洞洞球显示、**玩球模式**、**桌面图标互动**、尺寸（小 / 中 / 大）、骨骼调试、「汪一下 (Woof!)」与 **检查更新 (Update)**。
 - **异常/退出自愈**：`panic` hook、`Drop`、`WM_ENDSESSION` 及命令行 `--restore` 均会调用 `SystemParametersInfoW(SPI_SETCURSORS)` 安全还原系统光标。
 
 ## 快速构建与运行
@@ -91,10 +97,10 @@ Start-Process -FilePath .\target\release\pet-cursor.exe -ArgumentList '--snapsho
 assets/sfx/          # 11 条 22.05kHz mono PCM16 WAV 音效（编译期内嵌）
 installer/           # Inno Setup 6 安装包脚本 (pet-cursor.iss)
 src/
-  main.rs            # CLI (--restore / --snapshot / --qa-angles / --qa-video-frames / --test-sound)
+  main.rs            # CLI (--restore / --snapshot / --qa-angles / --qa-video-frames / --promo-2x4 / --test-sound)
   pet.rs             # 雪纳瑞配置数据模型
-  pose.rs            # 3D 骨骼姿态、Fritsch-Carlson 插值与动作采样
-  renderer.rs        # 2D 凸包胶囊 SDF + Marching Squares + 深度遮挡（vis_leg）+ 3D 贴花 + 叼球分层渲染
+  pose.rs            # 3D 骨骼姿态、Fritsch-Carlson 插值、动作采样与紧凑防交叉步态
+  renderer.rs        # 2D 凸包胶囊 SDF + Marching Squares + 逐像素 3D Z-buffer 毛层 + 柔光着色 + 叼球分层渲染
   controller.rs      # 地面追随、画圈/摇晃识别、玩球追逐/半空接球、按距离体力与喘气冷却、随机闲暇生态
   yarn.rs            # 3D 滚动玩具、抛物线物理、落点预测与叼球渲染
   audio.rs           # WinMM 三缓冲实时混音器（变调、节流、循环淡入淡出）
@@ -103,6 +109,7 @@ src/
     cursor.rs        # 灰色小圆点光标 (straight alpha) 与 SPI_SETCURSORS 还原
     desktop.rs       # 零注入 MSAA 桌面图标扫描与 Z 序遮挡过滤
     hook.rs          # 非阻塞 WH_MOUSE_LL 鼠标钩子（含 Left Up）+ WH_KEYBOARD_LL 音量键钩子
+    update.rs        # 后台异步检查 GitHub Release 最新版并一键下载启动安装程序
 docs/ARCHITECTURE.md # 架构说明、渲染管线与玩法设计要点
 docs/assets/         # README 演示动图（pet_cursor_2x4.gif，不编入可执行文件）
 ```

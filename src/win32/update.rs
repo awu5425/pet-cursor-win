@@ -1,0 +1,325 @@
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+    MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL,
+};
+
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const RELEASES_API_URL: &str = "https://api.github.com/repos/awu5425/pet-cursor-win/releases/latest";
+const RELEASES_PAGE_URL: &str = "https://github.com/awu5425/pet-cursor-win/releases/latest";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+static UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseInfo {
+    pub tag_name: String,
+    pub html_url: String,
+    pub setup_url: Option<String>,
+}
+
+struct RunningGuard;
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        UPDATE_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn show_msg(title: &str, body: &str, flags: u32) -> i32 {
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            wide(body).as_ptr(),
+            wide(title).as_ptr(),
+            flags | MB_SETFOREGROUND | MB_TOPMOST,
+        )
+    }
+}
+
+fn open_url_or_file(target: &str) {
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(target).as_ptr(),
+            null_mut(),
+            null_mut(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+fn parse_version_tuple(raw: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = raw.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(current: &str, latest_tag: &str) -> bool {
+    match (parse_version_tuple(current), parse_version_tuple(latest_tag)) {
+        (Some(cur), Some(lat)) => lat > cur,
+        _ => false,
+    }
+}
+
+fn unescape_json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('/') => out.push('/'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn extract_json_string(haystack: &str, key: &str) -> Option<(String, usize)> {
+    let needle = format!("\"{key}\"");
+    let key_pos = haystack.find(&needle)?;
+    let rest = &haystack[key_pos + needle.len()..];
+    let colon_pos = rest.find(':')?;
+    let after_colon = rest[colon_pos + 1..].trim_start();
+    if !after_colon.starts_with('"') {
+        return None;
+    }
+    let content = &after_colon[1..];
+    let mut escaped = false;
+    for (idx, ch) in content.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            let abs_end = key_pos + needle.len() + colon_pos + 1
+                + (rest[colon_pos + 1..].len() - after_colon.len())
+                + 1
+                + idx
+                + 1;
+            return Some((unescape_json_str(&content[..idx]), abs_end));
+        }
+    }
+    None
+}
+
+pub fn parse_latest_release_json(json: &str) -> Option<ReleaseInfo> {
+    let (tag_name, _) = extract_json_string(json, "tag_name")?;
+    let html_url = extract_json_string(json, "html_url")
+        .map(|(u, _)| u)
+        .unwrap_or_else(|| RELEASES_PAGE_URL.to_string());
+
+    let mut setup_url = None;
+    let mut cursor = 0usize;
+    while cursor < json.len() {
+        let slice = &json[cursor..];
+        let Some((url, rel_end)) = extract_json_string(slice, "browser_download_url") else {
+            break;
+        };
+        if url.contains("PetCursor-Setup-") && url.ends_with(".exe") {
+            setup_url = Some(url);
+            break;
+        }
+        cursor += rel_end;
+    }
+
+    Some(ReleaseInfo {
+        tag_name,
+        html_url,
+        setup_url,
+    })
+}
+
+fn sanitize_tag(tag: &str) -> String {
+    tag.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+        .collect()
+}
+
+fn download_installer(tag: &str, url: &str) -> Result<PathBuf, String> {
+    let safe_tag = sanitize_tag(tag);
+    let file_name = if safe_tag.is_empty() {
+        "PetCursor-Setup-latest.exe".to_string()
+    } else {
+        format!("PetCursor-Setup-{safe_tag}.exe")
+    };
+    let dest = std::env::temp_dir().join(file_name);
+    let output = Command::new("curl.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["-fSL", "--max-time", "120", "-o"])
+        .arg(&dest)
+        .arg(url)
+        .output()
+        .map_err(|e| format!("无法调用 curl.exe：{e}"))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&dest);
+        return Err(format!("下载失败（退出码 {:?}）", output.status.code()));
+    }
+    let len = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    if len < 100_000 {
+        let _ = std::fs::remove_file(&dest);
+        return Err(format!("安装包体积异常（{len} 字节）"));
+    }
+    Ok(dest)
+}
+
+fn fetch_latest_release() -> Result<ReleaseInfo, String> {
+    let output = Command::new("curl.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-sSL",
+            "--max-time",
+            "12",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: pet-cursor-win",
+            RELEASES_API_URL,
+        ])
+        .output()
+        .map_err(|e| format!("无法调用 curl.exe：{e}"))?;
+    if !output.status.success() {
+        return Err(format!("网络请求失败（退出码 {:?}）", output.status.code()));
+    }
+    let body = String::from_utf8_lossy(&output.stdout);
+    parse_latest_release_json(&body).ok_or_else(|| "无法解析 GitHub Release 信息".to_string())
+}
+
+fn run_check_worker() {
+    let _guard = RunningGuard;
+    let info = match fetch_latest_release() {
+        Ok(i) => i,
+        Err(err) => {
+            let text = format!(
+                "检查更新失败：{err}\n\n是否打开浏览器前往 GitHub Releases 页面手动查看？"
+            );
+            if show_msg("Pet Cursor 检查更新", &text, MB_YESNO | MB_ICONWARNING) == IDYES {
+                open_url_or_file(RELEASES_PAGE_URL);
+            }
+            return;
+        }
+    };
+
+    if !is_newer_version(CURRENT_VERSION, &info.tag_name) {
+        let text = format!(
+            "当前已是最新版本！\n\n当前版本：v{CURRENT_VERSION}\n最新版本：{}",
+            info.tag_name
+        );
+        show_msg("Pet Cursor 检查更新", &text, MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    if let Some(setup_url) = info.setup_url.as_deref() {
+        let text = format!(
+            "发现新版本：{}（当前：v{CURRENT_VERSION}）\n\n点击「是」将自动下载并启动新版安装程序（安装时会自动安全结束旧进程并恢复鼠标）；\n点击「否」取消。",
+            info.tag_name
+        );
+        if show_msg("Pet Cursor 发现新版本", &text, MB_YESNO | MB_ICONQUESTION) == IDYES {
+            match download_installer(&info.tag_name, setup_url) {
+                Ok(path) => {
+                    let p_str = Path::new(&path).to_string_lossy().to_string();
+                    open_url_or_file(&p_str);
+                }
+                Err(err) => {
+                    let warn = format!(
+                        "{err}\n\n即将打开浏览器前往下载页面。"
+                    );
+                    show_msg("Pet Cursor 下载失败", &warn, MB_OK | MB_ICONWARNING);
+                    open_url_or_file(&info.html_url);
+                }
+            }
+        }
+    } else {
+        let text = format!(
+            "发现新版本：{}（当前：v{CURRENT_VERSION}）\n\n未检测到安装包直链，是否打开浏览器前往 Release 页面？",
+            info.tag_name
+        );
+        if show_msg("Pet Cursor 发现新版本", &text, MB_YESNO | MB_ICONQUESTION) == IDYES {
+            open_url_or_file(&info.html_url);
+        }
+    }
+}
+
+pub fn check_for_updates_async() {
+    if UPDATE_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("pet-cursor-update".to_string())
+        .spawn(run_check_worker)
+        .is_err()
+    {
+        UPDATE_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_handles_v_prefix_and_multi_digit_parts() {
+        assert!(is_newer_version("0.2.0", "v0.3.0"));
+        assert!(is_newer_version("0.2.9", "v0.2.10"));
+        assert!(is_newer_version("v0.9.9", "1.0.0-beta.1"));
+        assert!(!is_newer_version("0.3.0", "v0.3.0"));
+        assert!(!is_newer_version("0.3.1", "v0.3.0"));
+        assert!(!is_newer_version("0.3.0", "invalid"));
+    }
+
+    #[test]
+    fn parse_latest_release_json_extracts_tag_html_and_setup_exe() {
+        let sample = r#"{
+            "tag_name": "v0.3.0",
+            "html_url": "https:\/\/github.com\/awu5425\/pet-cursor-win\/releases\/tag\/v0.3.0",
+            "assets": [
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/awu5425/pet-cursor-win/releases/download/v0.3.0/SHA256SUMS.txt"},
+                {"name": "PetCursor-Setup-v0.3.0.exe", "browser_download_url": "https://github.com/awu5425/pet-cursor-win/releases/download/v0.3.0/PetCursor-Setup-v0.3.0.exe"}
+            ]
+        }"#;
+        let info = parse_latest_release_json(sample).expect("should parse release json");
+        assert_eq!(info.tag_name, "v0.3.0");
+        assert_eq!(
+            info.html_url,
+            "https://github.com/awu5425/pet-cursor-win/releases/tag/v0.3.0"
+        );
+        assert_eq!(
+            info.setup_url.as_deref(),
+            Some("https://github.com/awu5425/pet-cursor-win/releases/download/v0.3.0/PetCursor-Setup-v0.3.0.exe")
+        );
+    }
+}

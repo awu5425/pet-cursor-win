@@ -73,6 +73,7 @@ const CMD_YARN_TOGGLE: usize = 1013;
 const CMD_PET_SCHNAUZER: usize = 1014;
 const CMD_PLAY_BALL_MODE: usize = 1015;
 const CMD_ICON_INTERACT: usize = 1016;
+const CMD_CHECK_UPDATE: usize = 1017;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -353,6 +354,12 @@ fn show_tray_menu(ms: MenuState) -> usize {
             CMD_MEOW,
             wide(if ms.pet.is_dog() { "汪一下 (Woof!)" } else { "喵一下 (Meow!)" }).as_ptr(),
         );
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            CMD_CHECK_UPDATE,
+            wide(&format!("检查更新 (Update · v{})", env!("CARGO_PKG_VERSION"))).as_ptr(),
+        );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, CMD_EXIT, wide("退出并恢复原始鼠标").as_ptr());
 
@@ -525,6 +532,7 @@ impl AppState {
                 CMD_SIZE_LG => self.set_scale(1.45),
                 CMD_DEBUG_BONES => self.debug_bones = !self.debug_bones,
                 CMD_MEOW => self.controller.trigger_meow(1.0),
+                CMD_CHECK_UPDATE => super::update::check_for_updates_async(),
                 CMD_EXIT => {
                     self.audio.set_enabled(false);
                     self.cursor_mgr.restore_original();

@@ -4997,6 +4997,233 @@ pub fn render_schnauzer_video_frames(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Render 90 raw frames (1280x680, 20 fps = 4.5s loop) of the 2x-scale 8-panel Schnauzer showcase.
+pub fn render_schnauzer_promo_2x4(dir: &Path) -> Result<(), String> {
+    use crate::pose::frac;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    const W: u32 = 1280;
+    const H: u32 = 680;
+    const CW: u32 = 303;
+    const CH: u32 = 294;
+    const ML: i32 = 16;
+    const MT: i32 = 64;
+    const GAP: i32 = 12;
+    const TOTAL: usize = 90;
+    const FLOOR_Y: f32 = 228.0;
+
+    let mut renderer = RigRenderer::new();
+    let mut frame = Pixmap::new(W, H).ok_or_else(|| "failed to allocate promo frame".to_string())?;
+    let mut card = Pixmap::new(CW, CH).ok_or_else(|| "failed to allocate promo card".to_string())?;
+    let mut toy = crate::yarn::YarnBall::new(0.0, 0.0, 1200.0, 800.0, 1.15);
+    toy.set_kind(crate::yarn::ToyKind::HoleyBall);
+
+    let draw_dot = |pm: &mut Pixmap, x: f32, y: f32| {
+        let mut pb = PathBuilder::new();
+        for s in 0..20 {
+            let a = s as f32 / 20.0 * TAU;
+            let px = x + a.cos() * 6.0;
+            let py = y + a.sin() * 6.0;
+            if s == 0 { pb.move_to(px, py); } else { pb.line_to(px, py); }
+        }
+        pb.close();
+        if let Some(p) = pb.finish() {
+            pm.fill_path(&p, &solid_paint([255, 255, 255], 0.96), FillRule::Winding, Transform::identity(), None);
+        }
+        let mut pb2 = PathBuilder::new();
+        for s in 0..20 {
+            let a = s as f32 / 20.0 * TAU;
+            let px = x + a.cos() * 4.2;
+            let py = y + a.sin() * 4.2;
+            if s == 0 { pb2.move_to(px, py); } else { pb2.line_to(px, py); }
+        }
+        pb2.close();
+        if let Some(p) = pb2.finish() {
+            pm.fill_path(&p, &solid_paint([58, 64, 78], 0.95), FillRule::Winding, Transform::identity(), None);
+        }
+    };
+
+    let clear_card = |pm: &mut Pixmap| {
+        pm.fill(Color::from_rgba8(246, 248, 252, 255));
+        let mut fb = PathBuilder::new();
+        fb.push_rect(tiny_skia::Rect::from_xywh(0.0, 186.0, CW as f32, (CH - 186) as f32).unwrap());
+        if let Some(fp) = fb.finish() {
+            pm.fill_path(&fp, &solid_paint([234, 238, 245], 1.0), FillRule::Winding, Transform::identity(), None);
+        }
+        let mut hb = PathBuilder::new();
+        hb.move_to(0.0, 186.0);
+        hb.line_to(CW as f32, 186.0);
+        if let Some(hp) = hb.finish() {
+            pm.stroke_path(&hp, &solid_paint([220, 226, 236], 1.0), &round_stroke(1.0), Transform::identity(), None);
+        }
+    };
+
+    let blit_paint = PixmapPaint {
+        opacity: 1.0,
+        blend_mode: BlendMode::Source,
+        quality: FilterQuality::Nearest,
+    };
+
+    for fi in 0..TOTAL {
+        let u = fi as f32 / TOTAL as f32;
+        let t_ang = u * TAU;
+        frame.fill(Color::from_rgba8(242, 244, 248, 255));
+
+        for ci in 0..8usize {
+            clear_card(&mut card);
+            match ci {
+                // 1. 追鼠标 Follow (smooth figure-8 / horizontal walk chasing cursor dot, zero edge clipping)
+                0 => {
+                    let dot_x = 152.0 + t_ang.sin() * 82.0;
+                    let dot_y = FLOOR_Y + 4.0 + (2.0 * t_ang).sin() * 14.0;
+                    let dog_x = 152.0 + (t_ang - 0.55).sin() * 58.0;
+                    let dog_y = FLOOR_Y + 4.0 + (2.0 * (t_ang - 0.55)).sin() * 10.0;
+                    let vx = (t_ang - 0.55).cos() * 58.0;
+                    let yaw = vx.atan2(18.0 + (2.0 * (t_ang - 0.55)).cos() * 20.0).clamp(-1.35, 1.35);
+                    let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Walk, frac(u * 4.0), yaw);
+                    pose.root.yaw += yaw;
+                    renderer.render_at(&mut card, &pose, PetId::Schnauzer, dog_x, dog_y, 1.32, false);
+                    draw_dot(&mut card, dot_x, dot_y);
+                }
+                // 2. 转圈 & 晕倒 Spin (Purr360 -> SpinFall)
+                1 => {
+                    let yaw = -24.0 * DEG;
+                    let mut pose = if u < 0.46 {
+                        let ph = u / 0.46;
+                        crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Purr360, ph, yaw)
+                    } else {
+                        let ph = mix(0.28, 0.90, (u - 0.46) / 0.54);
+                        crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::SpinFall, ph, yaw)
+                    };
+                    pose.root.yaw += yaw;
+                    renderer.render_at(&mut card, &pose, PetId::Schnauzer, 152.0, FLOOR_Y + 4.0, 1.38, false);
+                }
+                // 3. 半空叼球 Mid-Air (ball arcs from left -> mid-air bite catch -> land holding)
+                2 => {
+                    let sc = 1.34;
+                    let dog_x = 188.0;
+                    let dog_y = FLOOR_Y + 12.0;
+                    let yaw = -62.0 * DEG;
+                    let catch_u = 0.42;
+                    if u < catch_u {
+                        let k = u / catch_u;
+                        let ph = k * 0.44;
+                        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::MidAirCatch, ph, yaw);
+                        pose.root.yaw += yaw;
+                        let rig = solve_rig(&pose, &PetId::Schnauzer.profile());
+                        let mp = project(rig.hp(0.0, -12.0, 30.8));
+                        let target_x = dog_x + mp.x * sc;
+                        let target_y = dog_y + mp.y * sc;
+                        let bx = mix(46.0, target_x, k);
+                        let by_lin = mix(dog_y - 26.0, target_y, k);
+                        let by = by_lin - (PI * k).sin() * 48.0;
+                        let lift_y = ((dog_y - by) / CE).max(0.0);
+                        toy.set_bounds(0.0, 0.0, 1200.0, 800.0, sc * 0.92, false);
+                        toy.x = bx;
+                        toy.z = 0.0;
+                        toy.y = lift_y;
+                        renderer.render_at(&mut card, &pose, PetId::Schnauzer, dog_x, dog_y, sc, false);
+                        toy.render_into(&mut card, bx, dog_y);
+                    } else {
+                        let k = (u - catch_u) / (1.0 - catch_u);
+                        let ph = mix(0.44, 0.98, k.min(1.0));
+                        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::MidAirCatch, ph, yaw);
+                        pose.root.yaw += yaw;
+                        toy.set_bounds(0.0, 0.0, 1200.0, 800.0, sc * 0.92, false);
+                        renderer.render_at_with_toy(&mut card, &pose, PetId::Schnauzer, dog_x, dog_y, sc, false, Some(&mut toy));
+                    }
+                }
+                // 4. 抛球追回 Fetch (throw right -> run right -> catch & run back left -> drop at dot & wag)
+                3 => {
+                    let sc = 1.28;
+                    let dot_x = 52.0;
+                    let dot_y = FLOOR_Y + 8.0;
+                    let ball_land_x = 248.0;
+                    toy.set_bounds(0.0, 0.0, 1200.0, 800.0, sc * 0.92, false);
+                    draw_dot(&mut card, dot_x, dot_y);
+                    if u < 0.34 {
+                        let k = u / 0.34;
+                        let dog_x = mix(102.0, 212.0, k);
+                        let yaw = 82.0 * DEG;
+                        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Run, frac(k * 2.0), yaw);
+                        pose.root.yaw += yaw;
+                        let bx = mix(dot_x, ball_land_x, k.powf(0.55));
+                        let bounce = (PI * k).sin() * 58.0 * (1.0 - 0.35 * k);
+                        toy.x = bx;
+                        toy.z = 0.0;
+                        toy.y = (bounce / CE).max(0.0);
+                        renderer.render_at(&mut card, &pose, PetId::Schnauzer, dog_x, FLOOR_Y + 6.0, sc, false);
+                        toy.render_into(&mut card, bx, dot_y);
+                    } else if u < 0.74 {
+                        let k = (u - 0.34) / 0.40;
+                        let dog_x = mix(212.0, 114.0, k);
+                        let yaw = -82.0 * DEG;
+                        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Run, frac(k * 2.2), yaw);
+                        pose.root.yaw += yaw;
+                        renderer.render_at_with_toy(&mut card, &pose, PetId::Schnauzer, dog_x, FLOOR_Y + 6.0, sc, false, Some(&mut toy));
+                    } else {
+                        let k = (u - 0.74) / 0.26;
+                        let yaw = -48.0 * DEG;
+                        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Idle, frac(k * 1.5), yaw);
+                        pose.root.yaw += yaw;
+                        pose.fx.hearts = ss(0.15, 0.45, k) * (1.0 - ss(0.75, 1.0, k));
+                        pose.fx.phase = k;
+                        toy.x = dot_x + 20.0;
+                        toy.z = 0.0;
+                        toy.y = ((1.0 - k) * 6.0 * (PI * k * 2.0).sin().abs()) / CE;
+                        toy.render_into(&mut card, dot_x + 20.0, dot_y + 2.0);
+                        renderer.render_at(&mut card, &pose, PetId::Schnauzer, 134.0, FLOOR_Y + 6.0, sc, false);
+                    }
+                }
+                // 5. 摸肚肚 Belly Rub
+                4 => {
+                    let yaw = -25.0 * DEG;
+                    let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::BellyUp, frac(u * 2.0), yaw);
+                    pose.root.yaw += yaw;
+                    pose.eyes.happy = 1.0;
+                    pose.fx.hearts = 0.9;
+                    pose.fx.purr = 0.85;
+                    pose.fx.phase = frac(u * 2.0);
+                    renderer.render_at(&mut card, &pose, PetId::Schnauzer, 152.0, FLOOR_Y + 14.0, 1.44, false);
+                    let rub_x = 152.0 + (t_ang * 3.0).sin() * 20.0;
+                    let rub_y = FLOOR_Y - 22.0 + (t_ang * 6.0).sin() * 5.0;
+                    draw_dot(&mut card, rub_x, rub_y);
+                }
+                // 6. 邀请玩耍 Play-Bow
+                5 => {
+                    let yaw = -38.0 * DEG;
+                    let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::PlayBow, frac(u * 2.0), yaw);
+                    pose.root.yaw += yaw;
+                    renderer.render_at(&mut card, &pose, PetId::Schnauzer, 160.0, FLOOR_Y + 10.0, 1.42, false);
+                    draw_dot(&mut card, 56.0, FLOOR_Y + 10.0);
+                }
+                // 7. 下犬式 Stretch
+                6 => {
+                    let yaw = -42.0 * DEG;
+                    let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::DogStretch, u, yaw);
+                    pose.root.yaw += yaw;
+                    renderer.render_at(&mut card, &pose, PetId::Schnauzer, 158.0, FLOOR_Y + 10.0, 1.42, false);
+                }
+                // 8. 睡觉 Sleep
+                _ => {
+                    let yaw = -42.0 * DEG;
+                    let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Sleep, u, yaw);
+                    pose.root.yaw += yaw;
+                    renderer.render_at(&mut card, &pose, PetId::Schnauzer, 154.0, FLOOR_Y + 10.0, 1.48, false);
+                }
+            }
+
+            let col = (ci % 4) as i32;
+            let row = (ci / 4) as i32;
+            let x0 = ML + col * (CW as i32 + GAP);
+            let y0 = MT + row * (CH as i32 + GAP);
+            frame.draw_pixmap(x0, y0, card.as_ref(), &blit_paint, Transform::identity(), None);
+        }
+
+        frame.save_png(dir.join(format!("frame_{fi:04}.png"))).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

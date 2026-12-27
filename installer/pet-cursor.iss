@@ -1,6 +1,6 @@
 ﻿; Pet Cursor for Windows - Inno Setup 6 Script
 #define MyAppName "Pet Cursor"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "awu5425"
 #define MyAppURL "https://github.com/awu5425/pet-cursor-win"
 #define MyAppExeName "pet-cursor.exe"

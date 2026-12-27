@@ -105,6 +105,19 @@ fn main() {
         return;
     }
 
+    if let Some(idx) = args.iter().position(|a| a == "--promo-2x4") {
+        let dir = args
+            .get(idx + 1)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("promo_2x4"));
+        if let Err(e) = renderer::render_schnauzer_promo_2x4(&dir) {
+            eprintln!("promo-2x4 error: {e}");
+            std::process::exit(1);
+        }
+        println!("wrote promo 2x4 frames to {}", dir.display());
+        return;
+    }
+
     let initial_pet = PetId::Schnauzer;
 
     unsafe {

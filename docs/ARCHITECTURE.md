@@ -45,8 +45,10 @@ WH_MOUSE_LL (Down/Move/Up) + WH_KEYBOARD_LL (hook.rs)
 3. **2D 凸包胶囊 SDF + `smin` + 盒滤波 + Marching Squares**：
    - 各部位独立生成 SDF 后柔和融合，单独保留耳尖锐度。
    - `d = +3.1` 绘制统一白边贴纸 `#F6F6F3`，雪纳瑞额外绘制柔和动漫描边。
-   - `d = 0.0` 绘制毛色填充；雪纳瑞在 `draw_schnauzer_coat` 中绘制椒盐灰渐变毛层、雪白胡须眉毛与厚实墩墩腿毛。
-   - **分层遮挡与零闪烁**：雪纳瑞后排腿（`!rolled && !in_front`）启用 `vis_leg` 同时检测 `PART_BODY | PART_SKULL | PART_EAR_L | PART_EAR_R`，消除 `0°` `Sploot` 后腿穿进耳朵；翻滚态（`BellyUp` / `SpinFall`）与前排抬爪保持 `vis_body` 配合 `head_depth` 分层排序，避免灰块闪烁与透明爪。
+   - `d = 0.0` 绘制毛色填充；雪纳瑞通过 `draw_schnauzer_body_legs_3d` 在细分网格（`a = 0.48 / 0.72`）上执行逐像素 3D Z-buffer 躯干与四肢着色、跨部位柔化深度融合（`sigma = 0.85`）、遮罩分离模糊与 5×5 距离加权折痕（背面视角 `body_gl` 缩小时自动回退竖直背毛渐变 `vert_bt`），再叠加 `draw_lit_shading` 柔光手办照明。
+   - **对称头骨与紧凑防交叉步态**：`PART_SKULL` 采用镜像对称胶囊对消除左右侧颜眉骨不对称；雪纳瑞 `Walk` 使用 `DOG_WALK_STRIDE = 26.0` 并限制 `stretch <= 1.18`，确保斜向下与斜向上行走前后腿均不交叉对调。
+   - **翻滚态与前排抬爪遮挡**：翻滚态（`BellyUp` / `SpinFall`）与前排抬爪保持 `vis_body` 配合 `head_depth` 分层排序，避免灰块闪烁与透明爪。
+   - **托盘在线更新（`src/win32/update.rs`）**：通过内置 `curl.exe`（`CREATE_NO_WINDOW`）后台异步拉取 GitHub Releases API，解析 `tag_name` 与 `PetCursor-Setup-*.exe` 直链，弹窗确认后下载至 `%TEMP%` 并用 `ShellExecuteW` 启动安装器。
 4. **3D 头骨贴花（`draw_face`）**：按头骨椭球面与深度遮挡测试绘制眼睛（含细长睫毛/半睁笑眼/螺旋晕眼）、张嘴/侧面汪叫嘴与粉红舌头。
 5. **深度感知内部高光轮廓（`draw_rim`）**：比较各部位深度差，经形态学膨胀/腐蚀平滑后填充内轮廓高光。
 6. **前景/背景特效（`draw_fx`）**：五角星、Zzz、红心、呼噜波纹、拍击光芒与抖动气泡。

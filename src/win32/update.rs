@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::i18n::{strings, Lang};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const REPO_BASE_URL: &str = "https://github.com/awu5425/pet-cursor-win";
+const RELEASES_TAG_PREFIX: &str = "/releases/tag/";
 const RELEASES_API_URL: &str = "https://api.github.com/repos/awu5425/pet-cursor-win/releases/latest";
 const RELEASES_PAGE_URL: &str = "https://github.com/awu5425/pet-cursor-win/releases/latest";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -197,7 +199,70 @@ fn download_installer(lang: Lang, tag: &str, url: &str) -> Result<PathBuf, Strin
     Ok(dest)
 }
 
-fn fetch_latest_release(lang: Lang) -> Result<ReleaseInfo, String> {
+pub fn parse_release_redirect_url(url: &str) -> Option<ReleaseInfo> {
+    let trimmed = url.trim();
+    let pos = trimmed.find(RELEASES_TAG_PREFIX)?;
+    let after = &trimmed[pos + RELEASES_TAG_PREFIX.len()..];
+    let tag = after.split(['/', '?', '#']).next()?.trim();
+    if tag.is_empty() || parse_version_tuple(tag).is_none() {
+        return None;
+    }
+    Some(ReleaseInfo {
+        tag_name: tag.to_string(),
+        html_url: format!("{REPO_BASE_URL}/releases/tag/{tag}"),
+        setup_url: Some(format!(
+            "{REPO_BASE_URL}/releases/download/{tag}/PetCursor-Setup-{tag}.exe"
+        )),
+    })
+}
+
+fn fetch_latest_via_redirect(lang: Lang) -> Result<Option<ReleaseInfo>, String> {
+    let s = strings(lang);
+    let attempts: [&[&str]; 2] = [
+        &[
+            "-sSI",
+            "--max-time",
+            "12",
+            "-H",
+            "User-Agent: pet-cursor-win",
+            "-o",
+            "NUL",
+            "-w",
+            "%{redirect_url}",
+            RELEASES_PAGE_URL,
+        ],
+        &[
+            "-sSLI",
+            "--max-time",
+            "12",
+            "--max-redirs",
+            "5",
+            "-H",
+            "User-Agent: pet-cursor-win",
+            "-o",
+            "NUL",
+            "-w",
+            "%{url_effective}",
+            RELEASES_PAGE_URL,
+        ],
+    ];
+    for args in attempts {
+        let output = Command::new("curl.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(args)
+            .output()
+            .map_err(|e| format!("{}: {e}", s.upd_err_curl))?;
+        if output.status.success() {
+            let effective = String::from_utf8_lossy(&output.stdout);
+            if let Some(info) = parse_release_redirect_url(&effective) {
+                return Ok(Some(info));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn fetch_latest_via_api(lang: Lang) -> Result<ReleaseInfo, String> {
     let s = strings(lang);
     let output = Command::new("curl.exe")
         .creation_flags(CREATE_NO_WINDOW)
@@ -217,7 +282,20 @@ fn fetch_latest_release(lang: Lang) -> Result<ReleaseInfo, String> {
         return Err(format!("{} (exit {:?})", s.upd_err_http, output.status.code()));
     }
     let body = String::from_utf8_lossy(&output.stdout);
-    parse_latest_release_json(&body).ok_or_else(|| s.upd_err_parse.to_string())
+    parse_latest_release_json(&body).ok_or_else(|| {
+        if body.to_ascii_lowercase().contains("rate limit") {
+            "GitHub API rate limit exceeded".to_string()
+        } else {
+            s.upd_err_parse.to_string()
+        }
+    })
+}
+
+fn fetch_latest_release(lang: Lang) -> Result<ReleaseInfo, String> {
+    if let Some(info) = fetch_latest_via_redirect(lang)? {
+        return Ok(info);
+    }
+    fetch_latest_via_api(lang)
 }
 
 fn run_check_worker(lang: Lang) {
@@ -300,6 +378,41 @@ mod tests {
         assert!(!is_newer_version("0.3.0", "v0.3.0"));
         assert!(!is_newer_version("0.3.1", "v0.3.0"));
         assert!(!is_newer_version("0.3.0", "invalid"));
+    }
+
+    #[test]
+    fn parse_release_redirect_url_extracts_tag_and_setup_exe() {
+        let info = parse_release_redirect_url(
+            "https://github.com/awu5425/pet-cursor-win/releases/tag/v0.3.1\r\n",
+        )
+        .expect("should parse standard 302 redirect URL");
+        assert_eq!(info.tag_name, "v0.3.1");
+        assert_eq!(
+            info.html_url,
+            "https://github.com/awu5425/pet-cursor-win/releases/tag/v0.3.1"
+        );
+        assert_eq!(
+            info.setup_url.as_deref(),
+            Some("https://github.com/awu5425/pet-cursor-win/releases/download/v0.3.1/PetCursor-Setup-v0.3.1.exe")
+        );
+
+        let with_query = parse_release_redirect_url(
+            "https://github.com/awu5425/pet-cursor-win/releases/tag/v0.4.0?ref=latest",
+        )
+        .expect("should parse redirect URL with query string");
+        assert_eq!(with_query.tag_name, "v0.4.0");
+        assert_eq!(
+            with_query.html_url,
+            "https://github.com/awu5425/pet-cursor-win/releases/tag/v0.4.0"
+        );
+        assert_eq!(
+            with_query.setup_url.as_deref(),
+            Some("https://github.com/awu5425/pet-cursor-win/releases/download/v0.4.0/PetCursor-Setup-v0.4.0.exe")
+        );
+
+        assert!(parse_release_redirect_url("").is_none());
+        assert!(parse_release_redirect_url("https://github.com/awu5425/pet-cursor-win/releases").is_none());
+        assert!(parse_release_redirect_url("https://github.com/awu5425/pet-cursor-win/releases/tag/not-a-version").is_none());
     }
 
     #[test]

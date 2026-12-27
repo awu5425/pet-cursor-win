@@ -510,10 +510,10 @@ struct IconActionState {
     phase: IconPhase,
 }
 
-const ICON_COOLDOWN_MS: f64 = 5500.0;
-const ICON_HOVER_TRIGGER_S: f32 = 1.5;
-const ICON_HOVER_DIST_PX: f32 = 105.0;
-const ICON_IDLE_RANGE_PX: f32 = 480.0;
+const ICON_COOLDOWN_MS: f64 = 3800.0;
+const ICON_HOVER_TRIGGER_S: f32 = 1.0;
+const ICON_HOVER_DIST_PX: f32 = 150.0;
+const ICON_IDLE_RANGE_PX: f32 = 720.0;
 
 pub struct ControllerFrame {
     pub pose: PetPose,
@@ -2049,7 +2049,7 @@ impl PetController {
                         self.pant_sfx_t = 0.0;
                         self.pending_pant_sfx = true;
                     }
-                } else if moved {
+                } else if moved && self.icon_action.is_none() {
                     self.wake(j_dist > RUN_WAKE_PX || mp > 260.0);
                 } else if self.clip == ClipId::LieDown && self.clip_t >= 1.0 {
                     self.switch_clip(ClipId::Sleep, 0.05, 0.0);
@@ -2237,7 +2237,7 @@ impl PetController {
             }
             ClipId::HeadTilt => {
                 self.clip_t += t / dur;
-                if moved {
+                if moved && self.icon_action.is_none() {
                     self.schedule_next_dog_idle();
                     self.switch_clip(ClipId::Idle, 0.16, 0.0);
                     self.gait = ClipId::Idle;
@@ -2404,12 +2404,21 @@ impl PetController {
         {
             let px = self.ptr_x;
             let py = self.ptr_y;
-            let hovered = self.desktop_icons.iter().copied().find(|ic| {
-                px >= ic.left - ICON_HOVER_DIST_PX
-                    && px <= ic.right + ICON_HOVER_DIST_PX
-                    && py >= ic.top - ICON_HOVER_DIST_PX
-                    && py <= ic.bottom + ICON_HOVER_DIST_PX
-            });
+            let hovered = self
+                .desktop_icons
+                .iter()
+                .copied()
+                .filter(|ic| {
+                    px >= ic.left - ICON_HOVER_DIST_PX
+                        && px <= ic.right + ICON_HOVER_DIST_PX
+                        && py >= ic.top - ICON_HOVER_DIST_PX
+                        && py <= ic.bottom + ICON_HOVER_DIST_PX
+                })
+                .min_by(|a, b| {
+                    let da = (a.center_x() - px).hypot(a.center_y() - py);
+                    let db = (b.center_x() - px).hypot(b.center_y() - py);
+                    da.total_cmp(&db)
+                });
             if let Some(icon) = hovered {
                 let trick = self.pick_next_icon_trick(icon);
                 self.start_icon_action(icon, trick);
@@ -2763,7 +2772,7 @@ impl PetController {
                         act.icon.center_x() + rx * new_angle.cos(),
                         act.icon.center_y() + ry * new_angle.sin(),
                     );
-                    let (nx, ny) = self.clamp_in_work_area(nx_raw, ny_raw, 36.0);
+                    let (nx, ny) = self.clamp_in_work_area(nx_raw, ny_raw, 22.0);
                     let nx_l = self.pq(nx);
                     let ny_l = self.oq(ny);
                     self.vel_x = (nx_l - self.ox) / t;
@@ -2818,7 +2827,6 @@ impl PetController {
                     }
                 }
                 IconPhase::Perch { elapsed, hold_s, tilted } => {
-                    self.clip_t += t / self.clip.duration();
                     let new_e = elapsed + t;
                     self.vel_x = 0.0;
                     self.vel_z = 0.0;

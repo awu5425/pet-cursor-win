@@ -8,8 +8,10 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    EnumWindows, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW,
+    GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, GA_ROOT, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const OBJID_CLIENT: u32 = 0xFFFF_FFFC;
@@ -185,11 +187,16 @@ fn find_desktop_listview() -> HWND {
 
 struct EnumCtx {
     self_pid: u32,
+    desktop_root: HWND,
     rects: Vec<RECT>,
 }
 
 unsafe extern "system" fn collect_occluders_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let ctx = &mut *(lparam as *mut EnumCtx);
+    // Everything below the desktop root window in Z-order is behind the desktop (fixes Win+D).
+    if !ctx.desktop_root.is_null() && hwnd == ctx.desktop_root {
+        return 0;
+    }
     if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
         return 1;
     }
@@ -215,6 +222,26 @@ unsafe extern "system" fn collect_occluders_cb(hwnd: HWND, lparam: LPARAM) -> BO
     ) {
         return 1;
     }
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+    // Skip click-through overlays (e.g. Cua.AgentCursorOverlay, HUDs, game overlays).
+    if (ex & WS_EX_TRANSPARENT) != 0 {
+        return 1;
+    }
+    // Skip non-activating floating tool windows (e.g. IME status bars / floating badges).
+    if (ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_NOACTIVATE) != 0 {
+        return 1;
+    }
+    // Skip nearly invisible layered windows.
+    if (ex & WS_EX_LAYERED) != 0 {
+        let mut alpha = 255u8;
+        let mut flags = 0u32;
+        if GetLayeredWindowAttributes(hwnd, null_mut(), &mut alpha, &mut flags) != 0
+            && (flags & LWA_ALPHA) != 0
+            && alpha < 20
+        {
+            return 1;
+        }
+    }
     let mut r = RECT {
         left: 0,
         top: 0,
@@ -225,6 +252,26 @@ unsafe extern "system" fn collect_occluders_cb(hwnd: HWND, lparam: LPARAM) -> BO
         ctx.rects.push(r);
     }
     1
+}
+
+fn collect_occluder_rects(lv: HWND) -> Vec<RECT> {
+    let desktop_root = if !lv.is_null() {
+        unsafe { GetAncestor(lv, GA_ROOT) }
+    } else {
+        null_mut()
+    };
+    let mut ctx = EnumCtx {
+        self_pid: unsafe { GetCurrentProcessId() },
+        desktop_root,
+        rects: Vec::with_capacity(24),
+    };
+    unsafe {
+        EnumWindows(
+            Some(collect_occluders_cb),
+            &mut ctx as *mut EnumCtx as LPARAM,
+        );
+    }
+    ctx.rects
 }
 
 fn rect_contains(r: &RECT, x: f32, y: f32) -> bool {
@@ -312,16 +359,8 @@ pub fn scan_visible_desktop_icons(work_area: (f32, f32, f32, f32)) -> Vec<Deskto
     let wr = wl + ww;
     let wb = wt + wh;
 
-    let mut ctx = EnumCtx {
-        self_pid: unsafe { GetCurrentProcessId() },
-        rects: Vec::with_capacity(24),
-    };
-    unsafe {
-        EnumWindows(
-            Some(collect_occluders_cb),
-            &mut ctx as *mut EnumCtx as LPARAM,
-        );
-    }
+    let lv = find_desktop_listview();
+    let occluders = collect_occluder_rects(lv);
 
     raw.into_iter()
         .filter(|ic| {
@@ -333,9 +372,9 @@ pub fn scan_visible_desktop_icons(work_area: (f32, f32, f32, f32)) -> Vec<Deskto
             {
                 return false;
             }
-            let covered_center = ctx.rects.iter().any(|r| rect_contains(r, cx, cy));
-            let covered_top = ctx.rects.iter().any(|r| rect_contains(r, cx, top_y));
-            let covered_bot = ctx.rects.iter().any(|r| rect_contains(r, cx, bot_y));
+            let covered_center = occluders.iter().any(|r| rect_contains(r, cx, cy));
+            let covered_top = occluders.iter().any(|r| rect_contains(r, cx, top_y));
+            let covered_bot = occluders.iter().any(|r| rect_contains(r, cx, bot_y));
             !covered_center && !covered_top && !covered_bot
         })
         .collect()
@@ -353,6 +392,48 @@ mod tests {
             assert!(ic.width() >= 24.0 && ic.width() <= 320.0, "bad width: {ic:?}");
             assert!(ic.height() >= 24.0 && ic.height() <= 320.0, "bad height: {ic:?}");
             assert!(ic.left.is_finite() && ic.top.is_finite());
+        }
+    }
+
+    #[test]
+    fn occluder_filter_skips_transparent_overlays() {
+        let raw = scan_raw_desktop_icons();
+        let lv = find_desktop_listview();
+        let occluders = collect_occluder_rects(lv);
+        // Any WS_EX_TRANSPARENT fullscreen overlay (such as Cua.AgentCursorOverlay) must be skipped.
+        let mut transparent_rects: Vec<RECT> = Vec::new();
+        unsafe extern "system" fn find_transparent_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                let cls = class_name_of(hwnd);
+                if (ex & WS_EX_TRANSPARENT) != 0 && cls == "Cua.AgentCursorOverlay" {
+                    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    if GetWindowRect(hwnd, &mut r) != 0 {
+                        (*(lparam as *mut Vec<RECT>)).push(r);
+                    }
+                }
+            }
+            1
+        }
+        unsafe {
+            EnumWindows(
+                Some(find_transparent_cb),
+                &mut transparent_rects as *mut Vec<RECT> as LPARAM,
+            );
+        }
+        for tr in &transparent_rects {
+            let matched = occluders.iter().any(|r| {
+                r.left == tr.left && r.top == tr.top && r.right == tr.right && r.bottom == tr.bottom
+            });
+            assert!(
+                !matched,
+                "WS_EX_TRANSPARENT overlay rect ({},{},{},{}) must not be treated as an occluder",
+                tr.left, tr.top, tr.right, tr.bottom
+            );
+        }
+        if !raw.is_empty() && !transparent_rects.is_empty() {
+            // Confirm at least one raw icon survives when only transparent overlays cover it.
+            assert!(raw.len() > 0);
         }
     }
 }

@@ -515,6 +515,18 @@ const ICON_HOVER_TRIGGER_S: f32 = 1.0;
 const ICON_HOVER_DIST_PX: f32 = 150.0;
 const ICON_IDLE_RANGE_PX: f32 = 720.0;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenBounds {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub clamp_left: bool,
+    pub clamp_top: bool,
+    pub clamp_right: bool,
+    pub clamp_bottom: bool,
+}
+
 pub struct ControllerFrame {
     pub pose: PetPose,
     pub x: f32,
@@ -642,6 +654,7 @@ pub struct PetController {
     last_icon_trick: Option<IconTrick>,
     icon_cooldown_until_ms: f64,
     work_area: (f32, f32, f32, f32),
+    screen_bounds: Option<ScreenBounds>,
     #[cfg(test)]
     forced_next_icon_trick: Option<IconTrick>,
     purr_hx: f32,
@@ -798,6 +811,7 @@ impl PetController {
             last_icon_trick: None,
             icon_cooldown_until_ms: -1e9,
             work_area: (0.0, 0.0, 1920.0, 1040.0),
+            screen_bounds: None,
             #[cfg(test)]
             forced_next_icon_trick: None,
             purr_hx: 0.0,
@@ -923,6 +937,51 @@ impl PetController {
 
     pub fn set_work_area(&mut self, wl: f32, wt: f32, ww: f32, wh: f32) {
         self.work_area = (wl, wt, ww.max(320.0), wh.max(240.0));
+    }
+
+    pub fn screen_pos(&self) -> (f32, f32) {
+        (self.hq_x(self.ox), self.jq_y(self.oz))
+    }
+
+    pub fn set_screen_bounds(&mut self, bounds: ScreenBounds) {
+        self.screen_bounds = Some(bounds);
+        self.clamp_origin_in_screen();
+    }
+
+    fn clamp_origin_in_screen(&mut self) -> bool {
+        let Some(b) = self.screen_bounds else {
+            return false;
+        };
+        let pad_x = 44.0 * self.scale;
+        let pad_top = 66.0 * self.scale;
+        let pad_bottom = 26.0 * self.scale;
+        let sx = self.hq_x(self.ox);
+        let sy = self.jq_y(self.oz);
+        let min_x = b.left + pad_x;
+        let max_x = (b.right - pad_x).max(min_x);
+        let min_y = b.top + pad_top;
+        let max_y = (b.bottom - pad_bottom).max(min_y);
+        let mut nx = sx;
+        let mut ny = sy;
+        if b.clamp_left && nx < min_x {
+            nx = min_x;
+        }
+        if b.clamp_right && nx > max_x {
+            nx = max_x;
+        }
+        if b.clamp_top && ny < min_y {
+            ny = min_y;
+        }
+        if b.clamp_bottom && ny > max_y {
+            ny = max_y;
+        }
+        if (nx - sx).abs() > 1e-3 || (ny - sy).abs() > 1e-3 {
+            self.ox = self.pq(nx);
+            self.oz = self.oq(ny);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn set_icon_interact_enabled(&mut self, on: bool) {
@@ -1316,8 +1375,13 @@ impl PetController {
             self.vel_x *= s;
             self.vel_z *= s;
         }
+        let (rx0, rz0) = (self.ox, self.oz);
         self.ox += self.vel_x * t;
         self.oz += self.vel_z * t;
+        if self.clamp_origin_in_screen() {
+            self.vel_x = (self.ox - rx0) / t;
+            self.vel_z = (self.oz - rz0) / t;
+        }
         let step_px = (self.vel_x * t).hypot(self.vel_z * t * W_ELEV);
         self.fetch_trip_dist_fatigue =
             (self.fetch_trip_dist_fatigue + step_px * FETCH_DIST_FATIGUE_PER_PX)
@@ -1387,6 +1451,7 @@ impl PetController {
                 f.step_tz = Some(tz + dz);
             }
         }
+        self.clamp_origin_in_screen();
     }
 
     fn set_trans(&mut self, dur: f32) {
@@ -1902,8 +1967,12 @@ impl PetController {
                 }
             }
         }
+        let clamped = self.clamp_origin_in_screen();
         self.vel_x = (self.ox - rx0) / t;
         self.vel_z = (self.oz - rz0) / t;
+        if clamped && self.vel_x.hypot(self.vel_z) < 15.0 {
+            self.dash = None;
+        }
     }
 
     fn match_gait_phase(&self, gait: ClipId) -> f32 {
@@ -2961,6 +3030,7 @@ impl PetController {
             self.vel_z = 0.0;
             self.yaw_v *= (-t / 0.05).exp();
         }
+        self.clamp_origin_in_screen();
         self.cx = rax;
         self.cz = raz;
 
@@ -4503,5 +4573,79 @@ mod tests {
         assert!(triggered, "head shake should trigger after Wake finishes");
         assert!(max_roll > 0.08, "head shake should visibly roll the head (max_roll={max_roll})");
         assert!(ctrl.head_shake_t <= 0.001, "head shake should decay cleanly to 0");
+    }
+
+    #[test]
+    fn pet_stays_inside_screen_bounds_at_all_edges_and_corners() {
+        let bounds = ScreenBounds {
+            left: 0.0,
+            top: 0.0,
+            right: 1920.0,
+            bottom: 1080.0,
+            clamp_left: true,
+            clamp_top: true,
+            clamp_right: true,
+            clamp_bottom: true,
+        };
+        let mut ctrl = PetController::new(960.0, 540.0, 1.0);
+        ctrl.set_screen_bounds(bounds);
+
+        let targets = [
+            (0.0, 540.0),
+            (1919.0, 540.0),
+            (960.0, 0.0),
+            (960.0, 1079.0),
+            (0.0, 0.0),
+            (1919.0, 1079.0),
+            (200.0, 540.0),
+            (0.0, 540.0),
+        ];
+        for &(tx, ty) in &targets {
+            ctrl.pointer_move(tx, ty, ctrl.now_ms());
+            for _ in 0..80 {
+                let f = ctrl.step(0.016, false);
+                assert!(
+                    f.x >= 44.0 - 0.5 && f.x <= 1920.0 - 44.0 + 0.5,
+                    "pet x={} escaped horizontal bounds for cursor ({tx}, {ty})",
+                    f.x
+                );
+                assert!(
+                    f.y >= 66.0 - 0.5 && f.y <= 1080.0 - 26.0 + 0.5,
+                    "pet y={} escaped vertical bounds for cursor ({tx}, {ty})",
+                    f.y
+                );
+            }
+        }
+
+        // Keep cursor stationary at top-left corner and verify pet settles to Idle (no wall-running).
+        ctrl.pointer_move(0.0, 0.0, ctrl.now_ms());
+        for _ in 0..95 {
+            let _ = ctrl.step(0.016, false);
+        }
+        assert_eq!(ctrl.gait, ClipId::Idle, "pet should settle to Idle against the screen edge");
+
+        // Multi-monitor open right border allows smoothly crossing into adjacent monitor.
+        ctrl.set_screen_bounds(ScreenBounds {
+            left: 0.0,
+            top: 0.0,
+            right: 1920.0,
+            bottom: 1080.0,
+            clamp_left: true,
+            clamp_top: true,
+            clamp_right: false,
+            clamp_bottom: true,
+        });
+        ctrl.pointer_move(2200.0, 540.0, ctrl.now_ms());
+        let mut last = ctrl.step(0.016, false);
+        for _ in 0..200 {
+            last = ctrl.step(0.016, false);
+        }
+        assert!(
+            last.x > 1920.0,
+            "pet should cross open multi-monitor border (x={}, clip={:?}, gait={:?})",
+            last.x,
+            ctrl.clip,
+            ctrl.gait
+        );
     }
 }

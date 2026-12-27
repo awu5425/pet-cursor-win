@@ -6,9 +6,10 @@ use std::time::Instant;
 use tiny_skia::{Color, Pixmap};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
-    HBITMAP, HDC, HGDIOBJ,
+    CreateBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW,
+    MonitorFromPoint, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -33,7 +34,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::audio::AudioEngine;
-use crate::controller::{IconRect, MouseButton, MouseEvent, PetController};
+use crate::controller::{IconRect, MouseButton, MouseEvent, PetController, ScreenBounds};
 use crate::pet::PetId;
 use crate::pose::{sample_clip_for, ClipId, DEG};
 use crate::renderer::RigRenderer;
@@ -101,6 +102,54 @@ fn query_work_area() -> (f32, f32, f32, f32) {
         }
     }
     (0.0, 0.0, 1920.0, 1040.0)
+}
+
+fn query_monitor_bounds_for_point(x: i32, y: i32) -> ScreenBounds {
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        if !hmon.is_null() {
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let rc = mi.rcMonitor;
+                let cx = x.clamp(rc.left, (rc.right - 1).max(rc.left));
+                let cy = y.clamp(rc.top, (rc.bottom - 1).max(rc.top));
+                let clamp_left =
+                    MonitorFromPoint(POINT { x: rc.left - 2, y: cy }, MONITOR_DEFAULTTONULL)
+                        .is_null();
+                let clamp_right =
+                    MonitorFromPoint(POINT { x: rc.right + 1, y: cy }, MONITOR_DEFAULTTONULL)
+                        .is_null();
+                let clamp_top =
+                    MonitorFromPoint(POINT { x: cx, y: rc.top - 2 }, MONITOR_DEFAULTTONULL)
+                        .is_null();
+                let clamp_bottom =
+                    MonitorFromPoint(POINT { x: cx, y: rc.bottom + 1 }, MONITOR_DEFAULTTONULL)
+                        .is_null();
+                return ScreenBounds {
+                    left: rc.left as f32,
+                    top: rc.top as f32,
+                    right: rc.right as f32,
+                    bottom: rc.bottom as f32,
+                    clamp_left,
+                    clamp_top,
+                    clamp_right,
+                    clamp_bottom,
+                };
+            }
+        }
+    }
+    let (wl, wt, ww, wh) = query_work_area();
+    ScreenBounds {
+        left: wl,
+        top: wt,
+        right: wl + ww,
+        bottom: wt + wh,
+        clamp_left: true,
+        clamp_top: true,
+        clamp_right: true,
+        clamp_bottom: true,
+    }
 }
 
 struct LayeredSurface {
@@ -925,6 +974,11 @@ impl AppState {
             }
         }
 
+        let (pet_x, pet_y) = self.controller.screen_pos();
+        self.controller.set_screen_bounds(query_monitor_bounds_for_point(
+            pet_x.round() as i32,
+            pet_y.round() as i32,
+        ));
         let busy = self.cursor_mgr.is_system_busy();
         let frame = self.controller.step(dt, busy);
 
@@ -1492,6 +1546,7 @@ pub fn run(initial_pet: PetId, cli_lang: Option<Lang>) -> Result<(), &'static st
 
     let mut init_ctrl = PetController::new(pt.x as f32, pt.y as f32, 1.16);
     init_ctrl.set_work_area(wl, wt, ww, wh);
+    init_ctrl.set_screen_bounds(query_monitor_bounds_for_point(pt.x, pt.y));
     init_ctrl.set_pet(initial_pet);
     let mut init_yarn = YarnBall::new(wl, wt, ww, wh, 1.16);
     init_yarn.set_kind(if initial_pet.is_dog() {

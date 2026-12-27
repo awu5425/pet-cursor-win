@@ -109,7 +109,7 @@ fn main() {
 
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let name: Vec<u16> = "Local\\CatCursorWindowsMVP"
+        let name: Vec<u16> = "Local\\PetCursorWindowsMVP"
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
@@ -121,7 +121,7 @@ fn main() {
 
     if let Err(e) = win32::app::run(initial_pet) {
         win32::cursor::restore_system_cursors();
-        eprintln!("cat-cursor error: {e}");
+        eprintln!("pet-cursor error: {e}");
         std::process::exit(1);
     }
 }

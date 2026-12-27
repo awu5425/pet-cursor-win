@@ -1,9 +1,9 @@
 ﻿; Pet Cursor for Windows - Inno Setup 6 Script
 #define MyAppName "Pet Cursor"
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "awu5425"
 #define MyAppURL "https://github.com/awu5425/pet-cursor-win"
-#define MyAppExeName "cat-cursor.exe"
+#define MyAppExeName "pet-cursor.exe"
 
 [Setup]
 AppId={{B7E4F3D2-6C19-4E8A-9B35-1D7A8C2E4F10}
@@ -54,6 +54,7 @@ procedure StopAndRestoreCursor();
 var
   ResultCode: Integer;
 begin
+  Exec('taskkill.exe', '/F /IM cat-cursor.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if FileExists(ExpandConstant('{app}\{#MyAppExeName}')) then
     Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--restore', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);

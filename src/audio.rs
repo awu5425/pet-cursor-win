@@ -281,7 +281,7 @@ impl AudioEngine {
         let st_bg = Arc::clone(&state);
         let cl_bg = Arc::clone(&clips);
         let worker = thread::Builder::new()
-            .name("cat-cursor-audio".into())
+            .name("pet-cursor-audio".into())
             .spawn(move || audio_thread_main(st_bg, cl_bg))
             .ok();
 

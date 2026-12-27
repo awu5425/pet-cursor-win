@@ -268,7 +268,7 @@ fn show_tray_menu(ms: MenuState) -> usize {
         let toggle_text = if ms.enabled {
             "一键恢复原始鼠标 (Ctrl+Alt+R)"
         } else {
-            "启用猫猫鼠标 (Ctrl+Alt+C)"
+            "启用桌宠鼠标 (Ctrl+Alt+C)"
         };
         AppendMenuW(menu, MF_STRING, CMD_TOGGLE_ENABLED, wide(toggle_text).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -694,14 +694,14 @@ impl AppState {
     fn update_tray_tooltip(&self) {
         let tip = if self.enabled {
             if self.ball_play_mode && self.pet.is_dog() {
-                "Cat Cursor (玩球模式·原地待命) | Ctrl+Alt+B 退出"
+                "Pet Cursor (玩球模式·原地待命) | Ctrl+Alt+B 退出"
             } else if self.grey_dot_mode {
-                "Cat Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标"
+                "Pet Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标"
             } else {
-                "Cat Cursor (运行中·伴随模式) | Ctrl+Alt+R 恢复原始鼠标"
+                "Pet Cursor (运行中·伴随模式) | Ctrl+Alt+R 恢复原始鼠标"
             }
         } else {
-            "Cat Cursor (已暂停·原始鼠标) | Ctrl+Alt+C 启用"
+            "Pet Cursor (已暂停·原始鼠标) | Ctrl+Alt+C 启用"
         };
         unsafe {
             let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
@@ -1327,7 +1327,7 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
             tray_cls.as_ptr(),
-            wide("Cat Cursor Tray").as_ptr(),
+            wide("Pet Cursor Tray").as_ptr(),
             WS_POPUP,
             0,
             0,
@@ -1347,7 +1347,7 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             cat_cls.as_ptr(),
-            wide("Cat Cursor").as_ptr(),
+            wide("Pet Cursor").as_ptr(),
             WS_POPUP,
             0,
             0,
@@ -1368,7 +1368,7 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             yarn_cls.as_ptr(),
-            wide("Cat Cursor Yarn").as_ptr(),
+            wide("Pet Cursor Toy").as_ptr(),
             WS_POPUP,
             0,
             0,
@@ -1411,7 +1411,7 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
         nid.hIcon = tray_icon;
         copy_wide_fixed(
             &mut nid.szTip,
-            "Cat Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标",
+            "Pet Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标",
         );
         Shell_NotifyIconW(NIM_ADD, &nid);
 

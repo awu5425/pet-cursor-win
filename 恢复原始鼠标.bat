@@ -1,2 +1,2 @@
 @echo off
-"%~dp0target\release\cat-cursor.exe" --restore
+"%~dp0target\release\pet-cursor.exe" --restore

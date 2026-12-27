@@ -1,12 +1,12 @@
 [package]
-name = "cat-cursor"
-version = "0.1.1"
+name = "pet-cursor"
+version = "0.2.0"
 edition = "2021"
 description = "Native Rust Windows desktop pet cursor featuring a Salt-and-Pepper Schnauzer with parabolic fetch, mid-air catch & stamina"
 repository = "https://github.com/awu5425/pet-cursor-win"
 
 [[bin]]
-name = "cat-cursor"
+name = "pet-cursor"
 path = "src/main.rs"
 
 [dependencies]

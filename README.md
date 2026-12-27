@@ -4,7 +4,7 @@
 
 > **致谢与原版官网引流**：本项目创意与基础架构受原版网页 **Cat Cursor** 启发。为尊重原作者创作，本公开版仅保留原创**雪纳瑞**形象（已移除黑猫/橘猫预设及猫叫音频）。想体验原版超可爱的黑猫 / 橘猫鼠标，请直接访问原作者 **Bitan Paul** 的官方网站 👉 **[cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)**（X: [@bitan_builds](https://x.com/bitan_builds)）。
 
-> **说明**：本公开版（`v0.1.1`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
+> **说明**：本公开版（`v0.2.0`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
 
 ## 实机动作预览
 
@@ -12,10 +12,10 @@
 
 ## 下载与安装（Windows）
 
-前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.1.1`：
+前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.2.0`：
 
-- **安装版（推荐）**：`PetCursor-Setup-v0.1.1.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程并安全还原系统光标。
-- **便携版**：`PetCursor-Portable-v0.1.1-win64.zip` — 解压即用，含 `cat-cursor.exe` 与一键启动 / 恢复 `.bat` 脚本。
+- **安装版（推荐）**：`PetCursor-Setup-v0.2.0.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程（含旧版 `cat-cursor.exe`）并安全还原系统光标。
+- **便携版**：`PetCursor-Portable-v0.2.0-win64.zip` — 解压即用，含 `pet-cursor.exe` 与一键启动 / 恢复 `.bat` 脚本。
 - **本地打包安装包**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后执行 `iscc installer\pet-cursor.iss`（输出至 `dist\`）。
 
 ## 致谢原作者（Credits & Acknowledgments）
@@ -73,16 +73,16 @@ cargo test
 cargo build --release
 
 # 启动（或双击 启动雪纳瑞鼠标.bat）
-.\target\release\cat-cursor.exe
+.\target\release\pet-cursor.exe
 
 # 自检 WinMM 实机音频回放
-.\target\release\cat-cursor.exe --test-sound
+.\target\release\pet-cursor.exe --test-sound
 
 # 导出雪纳瑞分镜与玩具预览图（GUI 子系统，建议用 Start-Process -Wait 等待结束）
-Start-Process -FilePath .\target\release\cat-cursor.exe -ArgumentList '--snapshot','.\snapshot_preview' -Wait
+Start-Process -FilePath .\target\release\pet-cursor.exe -ArgumentList '--snapshot','.\snapshot_preview' -Wait
 
 # 紧急恢复系统原始鼠标指针（或双击 恢复原始鼠标.bat）
-.\target\release\cat-cursor.exe --restore
+.\target\release\pet-cursor.exe --restore
 ```
 
 ## 目录结构

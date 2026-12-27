@@ -1300,13 +1300,15 @@ impl RigRenderer {
                 .map(|s| (s.b, (self.ells[s.b].y3d - ry - 5.0).max(0.0)))
                 .collect();
             if feet.len() == 4 {
+                let dog_foot_sh = if profile.muzzle > 0.0 { 3.0 } else { 0.0 };
+                let dog_chest_sh = if profile.muzzle > 0.0 { 4.8 } else { 0.0 };
                 for q in 0..4 {
                     for m in (q + 1)..4 {
-                        let sh = 14.0 * (1.0 - g_low) + 1.2 * feet[q].1.max(feet[m].1);
+                        let sh = 14.0 * (1.0 - g_low) + 1.2 * feet[q].1.max(feet[m].1) + dog_foot_sh;
                         self.stamp_capsule(PART_BODY, feet[q].0, feet[m].0, stride, 0.0, sh);
                     }
                     if q < 2 && up > 0.05 {
-                        let sh = 14.0 * (1.0 - g_low * up) + 1.2 * feet[q].1;
+                        let sh = 14.0 * (1.0 - g_low * up) + 1.2 * feet[q].1 + dog_chest_sh;
                         self.stamp_capsule(PART_BODY, rig.chest_at, feet[q].0, stride, 0.0, sh);
                     }
                 }
@@ -2356,12 +2358,15 @@ impl RigRenderer {
 
         let g_low = (1.0 - ss(17.0, 24.0, rig.pelvis.y - pose.root.y)) * (1.0 - ss(0.2, 0.6, pose.root.roll.abs()));
         let stand_w = 1.0 - ss(0.05, 0.35, g_low);
+        let lie_low = g_low * (1.0 - upright_chest);
         let mid_pt = v_lerp(rig.pelvis, rig.chest, 0.5);
+        let mid_q = project(mid_pt);
         let g_top = project(v_add(mid_pt, rig.back, 13.5));
         let g_bot = project(v_add(mid_pt, rig.back, -13.5));
         let body_gx = g_bot.x - g_top.x;
         let body_gy = g_bot.y - g_top.y;
-        let body_g_inv2 = 1.0 / (body_gx * body_gx + body_gy * body_gy).max(1.0);
+        let body_gl = body_gx.hypot(body_gy);
+        let back_flat_w = 1.0 - ss(6.0, 20.0, body_gl);
         let chest_depth = project(rig.chest).depth;
         let pelvis_depth = project(rig.pelvis).depth;
 
@@ -2432,7 +2437,15 @@ impl RigRenderer {
                     let cv = el.mz + el.mvt * qa + el.wt * oa + av;
 
                     let (cr, cg, cb) = if is_body {
-                        let bt = (((px - g_top.x) * body_gx + (py - g_top.y) * body_gy) * body_g_inv2).clamp(0.0, 1.0);
+                        let raw_bt = if body_gl > 1e-3 {
+                            (((px - g_top.x) * body_gx + (py - g_top.y) * body_gy) / (body_gl * body_gl.max(22.0))
+                                + 0.5 * (1.0 - (body_gl / 22.0).min(1.0)))
+                                .clamp(0.0, 1.0)
+                        } else {
+                            0.32
+                        };
+                        let vert_bt = ((py - (mid_q.y - 16.0)) / 32.0).clamp(0.0, 1.0) * 0.65;
+                        let bt = mix(raw_bt, vert_bt, back_flat_w);
                         let c = if bt < 0.35 {
                             mix3([98.0, 102.0, 110.0], [126.0, 130.0, 138.0], bt / 0.35)
                         } else if bt < 0.68 {
@@ -2441,35 +2454,38 @@ impl RigRenderer {
                             mix3([147.0, 151.0, 159.0], [166.0, 170.0, 178.0], (bt - 0.68) / 0.32)
                         };
                         let (mut br, mut bg, mut bb) = (c[0], c[1], c[2]);
-                        if eu >= 0.45 && upright_w > 0.02 {
+                        let cape_u = ss(0.32, 0.60, eu);
+                        if cape_u > 0.001 && upright_w > 0.02 {
                             let d_cape = ((px - q_cape.x) / 16.5).hypot((py - q_cape.y) / 14.5);
                             if d_cape < 1.0 {
-                                let ca = (1.0 - ss(0.0, 1.0, d_cape)) * 0.76 * upright_w;
+                                let ca = (1.0 - ss(0.0, 1.0, d_cape)) * 0.76 * upright_w * cape_u;
                                 br = mix(br, 60.0, ca);
                                 bg = mix(bg, 64.0, ca);
                                 bb = mix(bb, 72.0, ca);
                             }
                         }
-                        if v_w > 0.02 && eu >= 0.72 {
+                        let collar_u = ss(0.60, 0.85, eu);
+                        if v_w > 0.02 && collar_u > 0.001 {
                             let seg_t = (((px - q_col.x) * vdx + (py - q_col.y) * vdy) * v_inv2).clamp(0.0, 1.0);
                             let sx = q_col.x + vdx * seg_t;
                             let sy = q_col.y + vdy * seg_t;
                             let d_col = (px - sx).hypot(py - sy) / 10.5;
                             if d_col < 1.0 {
-                                let va = (1.0 - ss(0.15, 1.0, d_col)) * 0.70 * v_w;
+                                let va = (1.0 - ss(0.15, 1.0, d_col)) * 0.70 * v_w * collar_u;
                                 br = mix(br, 58.0, va);
                                 bg = mix(bg, 62.0, va);
                                 bb = mix(bb, 70.0, va);
                             }
                         }
-                        if chest_vis > 0.02 && eu >= 0.48 {
+                        let chest_u = ss(0.38, 0.62, eu);
+                        if chest_vis > 0.02 && chest_u > 0.001 {
                             let a_br = (1.0 - ss(0.08, 1.0, (px - qc.x).hypot(py - qc.y) / 12.2)) * 0.90 * chest_vis;
                             let a_rf = if front_w > 0.02 {
                                 (1.0 - ss(0.10, 1.0, ((px - qc.x) / ruff_rad).hypot((py - (qc.y + 0.5)) / (ruff_rad * 0.88)))) * 0.86 * front_w
                             } else {
                                 0.0
                             };
-                            let wa = a_br.max(a_rf);
+                            let wa = a_br.max(a_rf) * chest_u;
                             if wa > 0.001 {
                                 br = mix(br, fr, wa);
                                 bg = mix(bg, fg, wa);
@@ -2626,10 +2642,11 @@ impl RigRenderer {
                         let dz_front = (z0 - z1).max(0.0);
                         let fw = 1.0 - ss(0.85, 2.25, dist);
                         let c = if (1..=4).contains(&p0) && (1..=4).contains(&p1) {
-                            let mut lc = (ss(2.0, 10.5, dz_occ) * 0.62 * mix(1.0, 0.48, g_low))
-                                .max(ss(2.6, 11.5, dz_front) * 0.24 * mix(1.0, 0.42, g_low));
+                            let mut lc = (ss(2.0, 10.5, dz_occ) * 0.62 * mix(1.0, 0.45, lie_low))
+                                .max(ss(2.6, 11.5, dz_front) * 0.24 * mix(1.0, 0.40, lie_low));
                             if dz_occ <= 2.0 && dz_front <= 2.6 {
-                                lc = lc.max(0.22 * ss(0.55, 0.85, u0));
+                                let sit_paw_c = mix(0.22, 0.36, g_low * upright_chest);
+                                lc = lc.max(sit_paw_c * ss(0.42, 0.76, u0));
                             }
                             lc
                         } else {
@@ -2746,8 +2763,26 @@ impl RigRenderer {
                 if col_i < 0 || row_i < 0 || col_i >= lw as isize || row_i >= lh as isize {
                     continue;
                 }
-                let idx = row_i as usize * lw + col_i as usize;
-                if self.coat_part[idx] != (1 + li) as u8 || chest_depth - fq.depth >= 3.5 {
+                let foot_far = ss(2.0, 11.5, rig.chest.z - rig.legs[li].foot.z) * stand_w;
+                if foot_far >= 0.45 {
+                    continue;
+                }
+                let target_p = (1 + li) as u8;
+                let mut vis_paw = false;
+                for dr in -1..=1isize {
+                    let nr = row_i + dr;
+                    if nr < 0 || nr >= lh as isize { continue; }
+                    for dc in -1..=1isize {
+                        let nc = col_i + dc;
+                        if nc < 0 || nc >= lw as isize { continue; }
+                        if self.coat_part[nr as usize * lw + nc as usize] == target_p {
+                            vis_paw = true;
+                            break;
+                        }
+                    }
+                    if vis_paw { break; }
+                }
+                if !vis_paw {
                     continue;
                 }
                 for dx in [-2.6f32, 2.2f32] {
@@ -4806,6 +4841,41 @@ pub fn render_schnauzer_qa_angles(dir: &Path) -> Result<(), String> {
     }
     du_pm.save_png(dir.join("qa_13_diag_up_walk.png")).map_err(|e| e.to_string())?;
 
+    // 4x2 Sit paw/leg slimming & back-facing Pant/Sit diagonal-seam check
+    let mut sp_pm = Pixmap::new(cw3 * 4, ch3 * 2).ok_or_else(|| "failed to allocate qa_14_sit_pant_back".to_string())?;
+    sp_pm.fill(Color::from_rgba8(236, 238, 242, 255));
+    let mut sp_grid = PathBuilder::new();
+    for c in 1..4 {
+        sp_grid.move_to(c as f32 * cw3 as f32, 0.0);
+        sp_grid.line_to(c as f32 * cw3 as f32, (ch3 * 2) as f32);
+    }
+    sp_grid.move_to(0.0, ch3 as f32);
+    sp_grid.line_to((cw3 * 4) as f32, ch3 as f32);
+    if let Some(gp) = sp_grid.finish() {
+        sp_pm.stroke_path(&gp, &solid_paint([212, 215, 222], 1.0), &round_stroke(1.0), Transform::identity(), None);
+    }
+    let sp_items: &[(ClipId, f32, f32)] = &[
+        (ClipId::Sit, 0.25, -20.0),
+        (ClipId::Sit, 0.25, -35.0),
+        (ClipId::Sit, 0.25, -60.0),
+        (ClipId::Sit, 0.25, 45.0),
+        (ClipId::Pant, 0.25, 180.0),
+        (ClipId::Pant, 0.75, 180.0),
+        (ClipId::Pant, 0.25, -165.0),
+        (ClipId::Sit, 0.25, 180.0),
+    ];
+    for (idx, (clip, phase, yaw_deg)) in sp_items.iter().enumerate() {
+        let col = (idx % 4) as f32;
+        let row = (idx / 4) as f32;
+        let cx = col * cw3 as f32 + cw3 as f32 * 0.5;
+        let cy = row * ch3 as f32 + ch3 as f32 * 0.78;
+        let yaw = yaw_deg * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, *clip, *phase, yaw);
+        pose.root.yaw += yaw;
+        renderer.render_at(&mut sp_pm, &pose, PetId::Schnauzer, cx, cy, 2.45, false);
+    }
+    sp_pm.save_png(dir.join("qa_14_sit_pant_back.png")).map_err(|e| e.to_string())?;
+
     // 2x2 showcase of the Schnauzer holding her coral-orange holey ball cleanly in her mouth
     let mut mp_pm = Pixmap::new(520, 480).ok_or_else(|| "failed to allocate qa_mouth_ball".to_string())?;
     mp_pm.fill(Color::from_rgba8(234, 234, 234, 255));
@@ -5285,5 +5355,41 @@ mod tests {
             mean_lum_diff < 18.0,
             "diagonal walk coat brightness asymmetry too high: mean_lum_diff={mean_lum_diff:.2}"
         );
+    }
+
+    #[test]
+    fn schnauzer_pant_back_has_no_diagonal_seam_and_sit_paws_are_clean() {
+        let mut r = RigRenderer::new();
+        let mut pm = Pixmap::new(260, 260).unwrap();
+        for &phase in &[0.25f32, 0.75f32] {
+            let yaw = 180.0 * DEG;
+            let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Pant, phase, yaw);
+            pose.root.yaw += yaw;
+            pose.head.yaw = 0.0;
+            pose.tail.side = 0.0;
+            r.render_frame(&mut pm, &pose, PetId::Schnauzer, 130.0, 200.0, 2.2, false);
+            let data = pm.data();
+            let mut max_step = 0.0f64;
+            for y in 122..168usize {
+                for x in 114..146usize {
+                    let o0 = (y * 260 + x) * 4;
+                    let ox = (y * 260 + (x + 1)) * 4;
+                    let oy = ((y + 1) * 260 + x) * 4;
+                    if data[o0 + 3] > 240 && data[ox + 3] > 240 && data[oy + 3] > 240 {
+                        let l0 = 0.299 * data[o0] as f64 + 0.587 * data[o0 + 1] as f64 + 0.114 * data[o0 + 2] as f64;
+                        let lx = 0.299 * data[ox] as f64 + 0.587 * data[ox + 1] as f64 + 0.114 * data[ox + 2] as f64;
+                        let ly = 0.299 * data[oy] as f64 + 0.587 * data[oy + 1] as f64 + 0.114 * data[oy + 2] as f64;
+                        let step = (lx - l0).abs().max((ly - l0).abs());
+                        if step > max_step {
+                            max_step = step;
+                        }
+                    }
+                }
+            }
+            assert!(
+                max_step < 10.0,
+                "Pant 180 deg ph={phase:.2} mid-back local luminance step too steep: {max_step:.2}"
+            );
+        }
     }
 }

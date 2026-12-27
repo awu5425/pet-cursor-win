@@ -1,6 +1,6 @@
 ﻿; Pet Cursor for Windows - Inno Setup 6 Script
 #define MyAppName "Pet Cursor"
-#define MyAppVersion "0.3.0"
+#define MyAppVersion "0.3.1"
 #define MyAppPublisher "awu5425"
 #define MyAppURL "https://github.com/awu5425/pet-cursor-win"
 #define MyAppExeName "pet-cursor.exe"
@@ -36,6 +36,8 @@ Name: "startupicon"; Description: "Start Pet Cursor automatically when Windows s
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Pet Cursor (雪纳瑞)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--pet schnauzer"

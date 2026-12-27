@@ -118,6 +118,12 @@ fn main() {
         return;
     }
 
+    let cli_lang = args
+        .iter()
+        .position(|a| a == "--lang")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| win32::i18n::Lang::from_code(s));
+
     let initial_pet = PetId::Schnauzer;
 
     unsafe {
@@ -132,7 +138,7 @@ fn main() {
         }
     }
 
-    if let Err(e) = win32::app::run(initial_pet) {
+    if let Err(e) = win32::app::run(initial_pet, cli_lang) {
         win32::cursor::restore_system_cursors();
         eprintln!("pet-cursor error: {e}");
         std::process::exit(1);

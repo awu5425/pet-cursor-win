@@ -24,7 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer,
     PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos,
     ShowWindow, SystemParametersInfoW, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow,
-    HWND_TOPMOST, ICONINFO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA,
+    HWND_TOPMOST, ICONINFO, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTBUTTON,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
     WM_COMMAND, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
@@ -40,6 +40,7 @@ use crate::renderer::RigRenderer;
 use crate::win32::cursor::{restore_system_cursors, CursorManager};
 use crate::win32::desktop;
 use crate::win32::hook::MouseHook;
+use crate::win32::i18n::{self, Lang};
 use crate::yarn::{ToyKind, YarnBall};
 
 const OVERLAY_SIZE: i32 = 320;
@@ -74,6 +75,10 @@ const CMD_PET_SCHNAUZER: usize = 1014;
 const CMD_PLAY_BALL_MODE: usize = 1015;
 const CMD_ICON_INTERACT: usize = 1016;
 const CMD_CHECK_UPDATE: usize = 1017;
+const CMD_LANG_ZH: usize = 1020;
+const CMD_LANG_EN: usize = 1021;
+const CMD_LANG_JA: usize = 1022;
+const CMD_LANG_KO: usize = 1023;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -233,6 +238,7 @@ struct AppState {
     yarn_enabled: bool,
     ball_play_mode: bool,
     icon_interact_enabled: bool,
+    lang: Lang,
     icon_scan_timer: f32,
     pet: PetId,
     scale: f32,
@@ -255,21 +261,23 @@ struct MenuState {
     yarn_enabled: bool,
     ball_play_mode: bool,
     icon_interact_enabled: bool,
+    lang: Lang,
     pet: PetId,
     scale: f32,
     debug_bones: bool,
 }
 
 fn show_tray_menu(ms: MenuState) -> usize {
+    let s = i18n::strings(ms.lang);
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return 0;
         }
         let toggle_text = if ms.enabled {
-            "一键恢复原始鼠标 (Ctrl+Alt+R)"
+            s.toggle_disable
         } else {
-            "启用桌宠鼠标 (Ctrl+Alt+C)"
+            s.toggle_enable
         };
         AppendMenuW(menu, MF_STRING, CMD_TOGGLE_ENABLED, wide(toggle_text).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -278,13 +286,13 @@ fn show_tray_menu(ms: MenuState) -> usize {
             menu,
             MF_STRING | if ms.grey_dot_mode { MF_CHECKED } else { 0 },
             CMD_MODE_DOT,
-            wide("指针模式：灰色小圆点").as_ptr(),
+            wide(s.mode_dot).as_ptr(),
         );
         AppendMenuW(
             menu,
             MF_STRING | if !ms.grey_dot_mode { MF_CHECKED } else { 0 },
             CMD_MODE_SYSTEM,
-            wide("指针模式：保留系统原指针（仅伴随）").as_ptr(),
+            wide(s.mode_system).as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
@@ -292,27 +300,27 @@ fn show_tray_menu(ms: MenuState) -> usize {
             menu,
             MF_STRING | if ms.sound_enabled { MF_CHECKED } else { 0 },
             CMD_SOUND_TOGGLE,
-            wide("音效：开启").as_ptr(),
+            wide(s.sound_on).as_ptr(),
         );
         AppendMenuW(
             menu,
             MF_STRING | if ms.yarn_enabled { MF_CHECKED } else { 0 },
             CMD_YARN_TOGGLE,
-            wide(if ms.pet.is_dog() { "洞洞球：显示" } else { "毛线球：显示" }).as_ptr(),
+            wide(if ms.pet.is_dog() { s.toy_ball_dog } else { s.toy_ball_cat }).as_ptr(),
         );
         if ms.pet.is_dog() {
             AppendMenuW(
                 menu,
                 MF_STRING | if ms.ball_play_mode { MF_CHECKED } else { 0 },
                 CMD_PLAY_BALL_MODE,
-                wide("玩球模式：原地待命接抛球 (Ctrl+Alt+B)").as_ptr(),
+                wide(s.play_ball_mode).as_ptr(),
             );
         }
         AppendMenuW(
             menu,
             MF_STRING | if ms.icon_interact_enabled { MF_CHECKED } else { 0 },
             CMD_ICON_INTERACT,
-            wide("桌面图标互动（转圈 / 蹦上 / 搭爪伸懒腰）").as_ptr(),
+            wide(s.icon_interact).as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
@@ -320,7 +328,7 @@ fn show_tray_menu(ms: MenuState) -> usize {
             menu,
             MF_STRING | if ms.pet == PetId::Schnauzer { MF_CHECKED } else { 0 },
             CMD_PET_SCHNAUZER,
-            wide(&format!("形象：{}", PetId::Schnauzer.label())).as_ptr(),
+            wide(&format!("{}{}", s.pet_prefix, s.pet_schnauzer)).as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
@@ -328,40 +336,68 @@ fn show_tray_menu(ms: MenuState) -> usize {
             menu,
             MF_STRING | if (ms.scale - 0.85).abs() < 0.05 { MF_CHECKED } else { 0 },
             CMD_SIZE_SM,
-            wide("尺寸：小").as_ptr(),
+            wide(s.size_small).as_ptr(),
         );
         AppendMenuW(
             menu,
             MF_STRING | if (ms.scale - 1.16).abs() < 0.05 { MF_CHECKED } else { 0 },
             CMD_SIZE_MD,
-            wide("尺寸：中").as_ptr(),
+            wide(s.size_medium).as_ptr(),
         );
         AppendMenuW(
             menu,
             MF_STRING | if (ms.scale - 1.45).abs() < 0.05 { MF_CHECKED } else { 0 },
             CMD_SIZE_LG,
-            wide("尺寸：大").as_ptr(),
+            wide(s.size_large).as_ptr(),
         );
         AppendMenuW(
             menu,
             MF_STRING | if ms.debug_bones { MF_CHECKED } else { 0 },
             CMD_DEBUG_BONES,
-            wide("显示骨骼 (Debug)").as_ptr(),
+            wide(s.debug_bones).as_ptr(),
         );
         AppendMenuW(
             menu,
             MF_STRING,
             CMD_MEOW,
-            wide(if ms.pet.is_dog() { "汪一下 (Woof!)" } else { "喵一下 (Meow!)" }).as_ptr(),
+            wide(if ms.pet.is_dog() { s.woof } else { s.meow }).as_ptr(),
         );
+        let lang_menu = CreatePopupMenu();
+        if !lang_menu.is_null() {
+            AppendMenuW(
+                lang_menu,
+                MF_STRING | if ms.lang == Lang::Zh { MF_CHECKED } else { 0 },
+                CMD_LANG_ZH,
+                wide("简体中文").as_ptr(),
+            );
+            AppendMenuW(
+                lang_menu,
+                MF_STRING | if ms.lang == Lang::En { MF_CHECKED } else { 0 },
+                CMD_LANG_EN,
+                wide("English").as_ptr(),
+            );
+            AppendMenuW(
+                lang_menu,
+                MF_STRING | if ms.lang == Lang::Ja { MF_CHECKED } else { 0 },
+                CMD_LANG_JA,
+                wide("日本語").as_ptr(),
+            );
+            AppendMenuW(
+                lang_menu,
+                MF_STRING | if ms.lang == Lang::Ko { MF_CHECKED } else { 0 },
+                CMD_LANG_KO,
+                wide("한국어").as_ptr(),
+            );
+            AppendMenuW(menu, MF_POPUP, lang_menu as usize, wide(s.menu_language).as_ptr());
+        }
         AppendMenuW(
             menu,
             MF_STRING,
             CMD_CHECK_UPDATE,
-            wide(&format!("检查更新 (Update · v{})", env!("CARGO_PKG_VERSION"))).as_ptr(),
+            wide(&format!("{}{})", s.check_update_prefix, env!("CARGO_PKG_VERSION"))).as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_STRING, CMD_EXIT, wide("退出并恢复原始鼠标").as_ptr());
+        AppendMenuW(menu, MF_STRING, CMD_EXIT, wide(s.exit_restore).as_ptr());
 
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
@@ -391,6 +427,7 @@ impl AppState {
             yarn_enabled: self.yarn_enabled,
             ball_play_mode: self.ball_play_mode,
             icon_interact_enabled: self.icon_interact_enabled,
+            lang: self.lang,
             pet: self.pet,
             scale: self.scale,
             debug_bones: self.debug_bones,
@@ -532,7 +569,27 @@ impl AppState {
                 CMD_SIZE_LG => self.set_scale(1.45),
                 CMD_DEBUG_BONES => self.debug_bones = !self.debug_bones,
                 CMD_MEOW => self.controller.trigger_meow(1.0),
-                CMD_CHECK_UPDATE => super::update::check_for_updates_async(),
+                CMD_LANG_ZH => {
+                    self.lang = Lang::Zh;
+                    i18n::save_lang(self.lang);
+                    self.update_tray_tooltip();
+                }
+                CMD_LANG_EN => {
+                    self.lang = Lang::En;
+                    i18n::save_lang(self.lang);
+                    self.update_tray_tooltip();
+                }
+                CMD_LANG_JA => {
+                    self.lang = Lang::Ja;
+                    i18n::save_lang(self.lang);
+                    self.update_tray_tooltip();
+                }
+                CMD_LANG_KO => {
+                    self.lang = Lang::Ko;
+                    i18n::save_lang(self.lang);
+                    self.update_tray_tooltip();
+                }
+                CMD_CHECK_UPDATE => super::update::check_for_updates_async(self.lang),
                 CMD_EXIT => {
                     self.audio.set_enabled(false);
                     self.cursor_mgr.restore_original();
@@ -700,16 +757,17 @@ impl AppState {
     }
 
     fn update_tray_tooltip(&self) {
+        let s = i18n::strings(self.lang);
         let tip = if self.enabled {
             if self.ball_play_mode && self.pet.is_dog() {
-                "Pet Cursor (玩球模式·原地待命) | Ctrl+Alt+B 退出"
+                s.tip_ball_mode
             } else if self.grey_dot_mode {
-                "Pet Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标"
+                s.tip_running_dot
             } else {
-                "Pet Cursor (运行中·伴随模式) | Ctrl+Alt+R 恢复原始鼠标"
+                s.tip_running_system
             }
         } else {
-            "Pet Cursor (已暂停·原始鼠标) | Ctrl+Alt+C 启用"
+            s.tip_paused
         };
         unsafe {
             let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
@@ -1280,7 +1338,8 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
+pub fn run(initial_pet: PetId, cli_lang: Option<Lang>) -> Result<(), &'static str> {
+    let init_lang = i18n::load_or_detect_lang(cli_lang);
     let tray_cls = wide("CatCursorTrayClass");
     let cat_cls = wide("CatCursorOverlayClass");
     let yarn_cls = wide("CatCursorYarnClass");
@@ -1419,7 +1478,7 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
         nid.hIcon = tray_icon;
         copy_wide_fixed(
             &mut nid.szTip,
-            "Pet Cursor (运行中·小圆点) | Ctrl+Alt+R 恢复原始鼠标",
+            i18n::strings(init_lang).tip_running_dot,
         );
         Shell_NotifyIconW(NIM_ADD, &nid);
 
@@ -1468,6 +1527,7 @@ pub fn run(initial_pet: PetId) -> Result<(), &'static str> {
             yarn_enabled: true,
             ball_play_mode: false,
             icon_interact_enabled: true,
+            lang: init_lang,
             icon_scan_timer: 1.5,
             pet: initial_pet,
             scale: 1.16,

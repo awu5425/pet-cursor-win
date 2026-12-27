@@ -10,6 +10,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL,
 };
 
+use super::i18n::{strings, Lang};
+
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES_API_URL: &str = "https://api.github.com/repos/awu5425/pet-cursor-win/releases/latest";
 const RELEASES_PAGE_URL: &str = "https://github.com/awu5425/pet-cursor-win/releases/latest";
@@ -167,7 +169,8 @@ fn sanitize_tag(tag: &str) -> String {
         .collect()
 }
 
-fn download_installer(tag: &str, url: &str) -> Result<PathBuf, String> {
+fn download_installer(lang: Lang, tag: &str, url: &str) -> Result<PathBuf, String> {
+    let s = strings(lang);
     let safe_tag = sanitize_tag(tag);
     let file_name = if safe_tag.is_empty() {
         "PetCursor-Setup-latest.exe".to_string()
@@ -181,20 +184,21 @@ fn download_installer(tag: &str, url: &str) -> Result<PathBuf, String> {
         .arg(&dest)
         .arg(url)
         .output()
-        .map_err(|e| format!("无法调用 curl.exe：{e}"))?;
+        .map_err(|e| format!("{}: {e}", s.upd_err_curl))?;
     if !output.status.success() {
         let _ = std::fs::remove_file(&dest);
-        return Err(format!("下载失败（退出码 {:?}）", output.status.code()));
+        return Err(format!("{} (exit {:?})", s.upd_err_dl_exit, output.status.code()));
     }
     let len = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
     if len < 100_000 {
         let _ = std::fs::remove_file(&dest);
-        return Err(format!("安装包体积异常（{len} 字节）"));
+        return Err(format!("{} ({len} B)", s.upd_err_dl_size));
     }
     Ok(dest)
 }
 
-fn fetch_latest_release() -> Result<ReleaseInfo, String> {
+fn fetch_latest_release(lang: Lang) -> Result<ReleaseInfo, String> {
+    let s = strings(lang);
     let output = Command::new("curl.exe")
         .creation_flags(CREATE_NO_WINDOW)
         .args([
@@ -208,23 +212,22 @@ fn fetch_latest_release() -> Result<ReleaseInfo, String> {
             RELEASES_API_URL,
         ])
         .output()
-        .map_err(|e| format!("无法调用 curl.exe：{e}"))?;
+        .map_err(|e| format!("{}: {e}", s.upd_err_curl))?;
     if !output.status.success() {
-        return Err(format!("网络请求失败（退出码 {:?}）", output.status.code()));
+        return Err(format!("{} (exit {:?})", s.upd_err_http, output.status.code()));
     }
     let body = String::from_utf8_lossy(&output.stdout);
-    parse_latest_release_json(&body).ok_or_else(|| "无法解析 GitHub Release 信息".to_string())
+    parse_latest_release_json(&body).ok_or_else(|| s.upd_err_parse.to_string())
 }
 
-fn run_check_worker() {
+fn run_check_worker(lang: Lang) {
     let _guard = RunningGuard;
-    let info = match fetch_latest_release() {
+    let s = strings(lang);
+    let info = match fetch_latest_release(lang) {
         Ok(i) => i,
         Err(err) => {
-            let text = format!(
-                "检查更新失败：{err}\n\n是否打开浏览器前往 GitHub Releases 页面手动查看？"
-            );
-            if show_msg("Pet Cursor 检查更新", &text, MB_YESNO | MB_ICONWARNING) == IDYES {
+            let text = s.upd_check_failed_body.replace("{err}", &err);
+            if show_msg(s.upd_title_check, &text, MB_YESNO | MB_ICONWARNING) == IDYES {
                 open_url_or_file(RELEASES_PAGE_URL);
             }
             return;
@@ -232,46 +235,44 @@ fn run_check_worker() {
     };
 
     if !is_newer_version(CURRENT_VERSION, &info.tag_name) {
-        let text = format!(
-            "当前已是最新版本！\n\n当前版本：v{CURRENT_VERSION}\n最新版本：{}",
-            info.tag_name
-        );
-        show_msg("Pet Cursor 检查更新", &text, MB_OK | MB_ICONINFORMATION);
+        let text = s
+            .upd_up_to_date_body
+            .replace("{cur}", CURRENT_VERSION)
+            .replace("{tag}", &info.tag_name);
+        show_msg(s.upd_title_check, &text, MB_OK | MB_ICONINFORMATION);
         return;
     }
 
     if let Some(setup_url) = info.setup_url.as_deref() {
-        let text = format!(
-            "发现新版本：{}（当前：v{CURRENT_VERSION}）\n\n点击「是」将自动下载并启动新版安装程序（安装时会自动安全结束旧进程并恢复鼠标）；\n点击「否」取消。",
-            info.tag_name
-        );
-        if show_msg("Pet Cursor 发现新版本", &text, MB_YESNO | MB_ICONQUESTION) == IDYES {
-            match download_installer(&info.tag_name, setup_url) {
+        let text = s
+            .upd_new_with_setup_body
+            .replace("{cur}", CURRENT_VERSION)
+            .replace("{tag}", &info.tag_name);
+        if show_msg(s.upd_title_new, &text, MB_YESNO | MB_ICONQUESTION) == IDYES {
+            match download_installer(lang, &info.tag_name, setup_url) {
                 Ok(path) => {
                     let p_str = Path::new(&path).to_string_lossy().to_string();
                     open_url_or_file(&p_str);
                 }
                 Err(err) => {
-                    let warn = format!(
-                        "{err}\n\n即将打开浏览器前往下载页面。"
-                    );
-                    show_msg("Pet Cursor 下载失败", &warn, MB_OK | MB_ICONWARNING);
+                    let warn = s.upd_dl_fail_fallback.replace("{err}", &err);
+                    show_msg(s.upd_title_dl_fail, &warn, MB_OK | MB_ICONWARNING);
                     open_url_or_file(&info.html_url);
                 }
             }
         }
     } else {
-        let text = format!(
-            "发现新版本：{}（当前：v{CURRENT_VERSION}）\n\n未检测到安装包直链，是否打开浏览器前往 Release 页面？",
-            info.tag_name
-        );
-        if show_msg("Pet Cursor 发现新版本", &text, MB_YESNO | MB_ICONQUESTION) == IDYES {
+        let text = s
+            .upd_new_no_setup_body
+            .replace("{cur}", CURRENT_VERSION)
+            .replace("{tag}", &info.tag_name);
+        if show_msg(s.upd_title_new, &text, MB_YESNO | MB_ICONQUESTION) == IDYES {
             open_url_or_file(&info.html_url);
         }
     }
 }
 
-pub fn check_for_updates_async() {
+pub fn check_for_updates_async(lang: Lang) {
     if UPDATE_RUNNING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -280,7 +281,7 @@ pub fn check_for_updates_async() {
     }
     if std::thread::Builder::new()
         .name("pet-cursor-update".to_string())
-        .spawn(run_check_worker)
+        .spawn(move || run_check_worker(lang))
         .is_err()
     {
         UPDATE_RUNNING.store(false, Ordering::Release);

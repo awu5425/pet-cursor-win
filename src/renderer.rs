@@ -3425,7 +3425,12 @@ impl RigRenderer {
                 continue;
             }
             pts.clear();
-            let lid_mode = happy.max(1.0 - ss(0.3, 0.55, open));
+            let is_line_lid = (happy > 0.82) || (open < 0.22);
+            let lid_mode = if profile.pupil.is_some() {
+                if is_line_lid { 1.0 } else { 0.0 }
+            } else {
+                happy.max(1.0 - ss(0.3, 0.55, open))
+            };
             let col = if dizzy > 0.5 || lid_mode > 0.5 { profile.lid } else { profile.eye };
             if dizzy > 0.5 {
                 let k = if hi { 44 } else { 30 };
@@ -3452,6 +3457,9 @@ impl RigRenderer {
             }
             j = mix(j, 0.62, happy);
             u = mix(u, 0.62, happy);
+            if profile.pupil.is_some() && is_line_lid {
+                u = j;
+            }
             let y_off = mix(mix(1.2, 0.0, p_cl), -2.0, happy);
             let side_widen = if profile.furnish.is_some() { mix(1.18, 1.0, ss(0.35, 0.78, eye_f)) } else { 1.0 };
             for k in 0..m {
@@ -3500,10 +3508,12 @@ impl RigRenderer {
                             }
                         }
                     }
-                    // Crisp dual catchlights scaled cleanly at grazing profile angles
+                    // Crisp dual catchlights scaled cleanly at grazing profile angles & aperture height
                     if profile.furnish.is_some() {
-                        let gl_s = mix(0.76, 1.0, ss(0.32, 0.72, eye_f));
-                        let gl = dec(-side * 1.15, 1.25);
+                        let y_center = y_off + 0.5 * q * (j + u);
+                        let eye_ry = (0.5 * q * (j - u)).max(0.0);
+                        let gl_s = mix(0.76, 1.0, ss(0.32, 0.72, eye_f)) * (eye_ry / q).clamp(0.55, 1.0);
+                        let gl = dec(-side * 1.15, y_center + (eye_ry * 0.28).min(1.25));
                         if gl.ok {
                             let mut gb = PathBuilder::new();
                             gb.push_circle(gl.u, gl.v, 1.45 * gl_s);
@@ -3511,7 +3521,7 @@ impl RigRenderer {
                                 pixmap.fill_path(&gp, &solid_paint([255, 255, 255], b * 0.98), FillRule::Winding, xf, None);
                             }
                         }
-                        let g2 = dec(side * 1.1, -1.1);
+                        let g2 = dec(side * 1.1, y_center - (eye_ry * 0.26).min(1.1));
                         if g2.ok {
                             let mut g2b = PathBuilder::new();
                             g2b.push_circle(g2.u, g2.v, 0.52 * gl_s);
@@ -4929,8 +4939,9 @@ pub fn render_schnauzer_qa_angles(dir: &Path) -> Result<(), String> {
         pose.root.yaw += yaw;
         pose.fx.zzz = 0.0;
         pose.tongue = 0.96;
-        pose.eyes.open = 0.58;
-        pose.eyes.happy = 0.62;
+        pose.mouth_open = 0.0;
+        pose.eyes.open = 0.72;
+        pose.eyes.happy = 0.35;
         pose.chest.y += 1.4;
         pose.head.y += 1.2;
         pose.head.pitch = 2.0 * DEG;

@@ -3236,8 +3236,8 @@ impl PetController {
                 let heave = 0.5 + 0.5 * ((now as f32) * 0.022).sin();
                 pose.fx.zzz = 0.0;
                 pose.tongue = 0.84 + 0.16 * heave;
-                pose.eyes.open = 0.58;
-                pose.eyes.happy = 0.62;
+                pose.eyes.open = 0.72;
+                pose.eyes.happy = 0.35;
                 pose.chest.y += 1.8 * heave;
                 pose.head.y += 1.6 * heave;
                 pose.head.pitch = 6.0 * DEG - 5.0 * DEG * heave;

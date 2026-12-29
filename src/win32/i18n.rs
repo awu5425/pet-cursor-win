@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::pet::RenderStyle;
+
 #[link(name = "kernel32")]
 extern "system" {
     fn GetUserDefaultUILanguage() -> u16;
@@ -78,6 +80,34 @@ pub fn save_lang(lang: Lang) {
     let _ = std::fs::write(path, lang.code());
 }
 
+fn style_config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("PetCursor").join("style.txt"))
+}
+
+pub fn load_style(cli_override: Option<RenderStyle>) -> RenderStyle {
+    if let Some(s) = cli_override {
+        return s;
+    }
+    if let Some(path) = style_config_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Some(s) = RenderStyle::from_code(&text) {
+                return s;
+            }
+        }
+    }
+    RenderStyle::Soft3d
+}
+
+pub fn save_style(style: RenderStyle) {
+    let Some(path) = style_config_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, style.code());
+}
+
 pub struct Strings {
     pub toggle_disable: &'static str,
     pub toggle_enable: &'static str,
@@ -94,6 +124,8 @@ pub struct Strings {
     pub pet_black_cat: &'static str,
     #[allow(dead_code)]
     pub pet_orange_cat: &'static str,
+    pub style_soft: &'static str,
+    pub style_line: &'static str,
     pub size_small: &'static str,
     pub size_medium: &'static str,
     pub size_large: &'static str,
@@ -136,6 +168,8 @@ pub const ZH: Strings = Strings {
     pet_schnauzer: "雪纳瑞（灰白）",
     pet_black_cat: "黑猫",
     pet_orange_cat: "橘猫",
+    style_soft: "画风：柔光晕染（立体）",
+    style_line: "画风：清晰勾边（手绘）",
     size_small: "尺寸：小",
     size_medium: "尺寸：中",
     size_large: "尺寸：大",
@@ -178,6 +212,8 @@ pub const EN: Strings = Strings {
     pet_schnauzer: "Schnauzer (Salt & Pepper)",
     pet_black_cat: "Black Cat",
     pet_orange_cat: "Orange Cat",
+    style_soft: "Style: Soft Shaded (3D)",
+    style_line: "Style: Crisp Outline (2D)",
     size_small: "Size: Small",
     size_medium: "Size: Medium",
     size_large: "Size: Large",
@@ -220,6 +256,8 @@ pub const JA: Strings = Strings {
     pet_schnauzer: "シュナウザー（ソルト＆ペッパー）",
     pet_black_cat: "黒猫",
     pet_orange_cat: "茶トラ",
+    style_soft: "スタイル：ソフト立体",
+    style_line: "スタイル：くっきり線画",
     size_small: "サイズ：小",
     size_medium: "サイズ：中",
     size_large: "サイズ：大",
@@ -262,6 +300,8 @@ pub const KO: Strings = Strings {
     pet_schnauzer: "슈나우저 (솔트&페퍼)",
     pet_black_cat: "검은 고양이",
     pet_orange_cat: "치즈 고양이",
+    style_soft: "스타일: 부드러운 입체",
+    style_line: "스타일: 깔끔한 외곽선",
     size_small: "크기: 작게",
     size_medium: "크기: 보통",
     size_large: "크기: 크게",
@@ -322,12 +362,22 @@ mod tests {
 
     #[test]
     fn all_four_languages_have_non_empty_strings() {
+        assert_eq!(RenderStyle::from_code("soft3d"), Some(RenderStyle::Soft3d));
+        assert_eq!(RenderStyle::from_code("SOFT"), Some(RenderStyle::Soft3d));
+        assert_eq!(RenderStyle::from_code("3d"), Some(RenderStyle::Soft3d));
+        assert_eq!(RenderStyle::from_code("line"), Some(RenderStyle::LineArt));
+        assert_eq!(RenderStyle::from_code("lineart"), Some(RenderStyle::LineArt));
+        assert_eq!(RenderStyle::from_code("outline"), Some(RenderStyle::LineArt));
+        assert_eq!(RenderStyle::from_code("unknown"), None);
+
         for lang in [Lang::Zh, Lang::En, Lang::Ja, Lang::Ko] {
             let s = strings(lang);
             assert!(!s.toggle_disable.is_empty());
             assert!(!s.toggle_enable.is_empty());
             assert!(!s.mode_dot.is_empty());
             assert!(!s.mode_system.is_empty());
+            assert!(!s.style_soft.is_empty());
+            assert!(!s.style_line.is_empty());
             assert!(!s.menu_language.is_empty());
             assert!(!s.check_update_prefix.is_empty());
             assert!(!s.exit_restore.is_empty());

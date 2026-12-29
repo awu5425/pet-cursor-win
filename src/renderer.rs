@@ -7,7 +7,7 @@ use tiny_skia::{
     SpreadMode, Stroke, Transform,
 };
 
-use crate::pet::{PetId, PetProfile};
+use crate::pet::{PetId, PetProfile, RenderStyle};
 use crate::pose::{clamp01, mix, ss, ClipId, PetPose, Vec3, DEG};
 
 const SE: f32 = 0.374_606_6; // sin(22°)
@@ -664,6 +664,7 @@ pub struct RigRenderer {
     coat_part: Vec<u8>,
     coat_crease: Vec<f32>,
     coat_pm: Option<Pixmap>,
+    style: RenderStyle,
 }
 
 impl RigRenderer {
@@ -715,7 +716,17 @@ impl RigRenderer {
             coat_part: Vec::new(),
             coat_crease: Vec::new(),
             coat_pm: None,
+            style: RenderStyle::Soft3d,
         }
+    }
+
+    #[allow(dead_code)]
+    pub const fn style(&self) -> RenderStyle {
+        self.style
+    }
+
+    pub fn set_style(&mut self, style: RenderStyle) {
+        self.style = style;
     }
 
     fn push_ell(
@@ -1559,10 +1570,19 @@ impl RigRenderer {
     }
 
     fn draw_rim(&self, pixmap: &mut Pixmap, scale: f32, rig: &SolvedRig, profile: &PetProfile, xf: Transform) {
-        let f = 0.85f32.max(1.0 / scale.max(0.2));
         let is_dog = profile.furnish.is_some();
+        let line_art = self.style == RenderStyle::LineArt;
+        let f = if line_art && is_dog {
+            1.25f32.max(1.2 / scale.max(0.2))
+        } else {
+            0.85f32.max(1.0 / scale.max(0.2))
+        };
         let paint = if is_dog {
-            solid_paint([54, 57, 64], 0.34)
+            if line_art {
+                solid_paint([44, 46, 54], 0.92)
+            } else {
+                solid_paint([54, 57, 64], 0.34)
+            }
         } else {
             solid_paint(profile.rim, 1.0)
         };
@@ -1583,22 +1603,41 @@ impl RigRenderer {
             let g0 = if a == 3 {
                 5.0
             } else if a == 2 {
-                if is_dog { 3.6 } else { 0.8 }
+                if is_dog {
+                    if line_art { 2.0 } else { 3.6 }
+                } else {
+                    0.8
+                }
             } else {
-                if is_dog { 6.5 } else { 0.6 }
+                if is_dog {
+                    if line_art { 2.4 } else { 6.5 }
+                } else {
+                    0.6
+                }
             };
             let e0 = if a == 3 {
                 14.0
             } else if a == 2 {
-                if is_dog { 9.5 } else { 5.0 }
+                if is_dog {
+                    if line_art { 6.0 } else { 9.5 }
+                } else {
+                    5.0
+                }
             } else {
-                if is_dog { 15.5 } else { 3.6 }
+                if is_dog {
+                    if line_art { 7.2 } else { 15.5 }
+                } else {
+                    3.6
+                }
             };
             let tip = if a == 3 {
                 Some(project(if sp.part == PART_EAR_L { rig.ear_l_tip } else { rig.ear_r_tip }))
             } else {
                 None
             };
+            let skip_chin = line_art && is_dog && a == 2 && (rig.head_z.y * SE + rig.head_z.z * CE) > 0.25;
+            let q_chin = project(rig.hp(0.0, -13.0, 23.0));
+            let chin_r = 12.5 * profile.head_scale;
             let bb = self.part_bbox(sp.part);
             let loops = self.marching_squares_ro(sp.part, 0.0, 3, bb);
             for g in loops {
@@ -1620,6 +1659,9 @@ impl RigRenderer {
                     ny[q] = -dx / dl;
                     let u = g[q * 2];
                     let k = g[q * 2 + 1];
+                    if skip_chin && (u - q_chin.x).hypot(k - q_chin.y) < chin_r {
+                        continue;
+                    }
                     let mut n_acc = 0.0f32;
                     let mut v_acc = 0.0f32;
                     for ta in sp.a..=sp.b {
@@ -2326,7 +2368,14 @@ impl RigRenderer {
         if self.ells.is_empty() || self.gw == 0 || self.gh == 0 || opacity <= 0.01 {
             return;
         }
-        let a = if scale > 2.2 { 0.48 } else { 0.72 };
+        let line_art = self.style == RenderStyle::LineArt;
+        let a = if line_art {
+            if scale > 2.2 { 0.45 } else { 0.60 }
+        } else if scale > 2.2 {
+            0.48
+        } else {
+            0.72
+        };
         let ix0 = (self.x0 / a).floor() * a;
         let iy0 = (self.y0 / a).floor() * a;
         let lw = ((self.gw as f32 * self.step) / a).ceil() as usize + 2;
@@ -2398,6 +2447,14 @@ impl RigRenderer {
             [mix(c0[0], c1[0], t), mix(c0[1], c1[1], t), mix(c0[2], c1[2], t)]
         };
 
+        let leg_axes: [(f32, f32, f32, f32, f32); 4] = std::array::from_fn(|li| {
+            let qh = project(rig.legs[li].hip);
+            let qf = project(rig.legs[li].foot);
+            let dx = qf.x - qh.x;
+            let dy = qf.y - qh.y;
+            (qh.x, qh.y, dx, dy, dx * dx + dy * dy)
+        });
+
         for el in &self.ells {
             if el.part > 4 {
                 continue;
@@ -2437,62 +2494,116 @@ impl RigRenderer {
                     let cv = el.mz + el.mvt * qa + el.wt * oa + av;
 
                     let (cr, cg, cb) = if is_body {
-                        let raw_bt = if body_gl > 1e-3 {
-                            (((px - g_top.x) * body_gx + (py - g_top.y) * body_gy) / (body_gl * body_gl.max(22.0))
-                                + 0.5 * (1.0 - (body_gl / 22.0).min(1.0)))
-                                .clamp(0.0, 1.0)
+                        let (mut br, mut bg, mut bb) = if line_art {
+                            let raw_bt = if body_gl > 1e-3 {
+                                (((px - g_top.x) * body_gx + (py - g_top.y) * body_gy) / (body_gl * body_gl.max(22.0))
+                                    + 0.5 * (1.0 - (body_gl / 22.0).min(1.0)))
+                                    .clamp(0.0, 1.0)
+                            } else {
+                                0.32
+                            };
+                            let vert_bt = ((py - (mid_q.y - 16.0)) / 32.0).clamp(0.0, 1.0) * 0.65;
+                            let bt = mix(raw_bt, vert_bt, back_flat_w);
+                            let c = if bt < 0.45 {
+                                mix3([134.0, 139.0, 150.0], [162.0, 167.0, 177.0], bt / 0.45)
+                            } else {
+                                mix3([162.0, 167.0, 177.0], [194.0, 198.0, 206.0], (bt - 0.45) / 0.55)
+                            };
+                            (c[0], c[1], c[2])
                         } else {
-                            0.32
-                        };
-                        let vert_bt = ((py - (mid_q.y - 16.0)) / 32.0).clamp(0.0, 1.0) * 0.65;
-                        let bt = mix(raw_bt, vert_bt, back_flat_w);
-                        let c = if bt < 0.35 {
-                            mix3([98.0, 102.0, 110.0], [126.0, 130.0, 138.0], bt / 0.35)
-                        } else if bt < 0.68 {
-                            mix3([126.0, 130.0, 138.0], [147.0, 151.0, 159.0], (bt - 0.35) / 0.33)
-                        } else {
-                            mix3([147.0, 151.0, 159.0], [166.0, 170.0, 178.0], (bt - 0.68) / 0.32)
-                        };
-                        let (mut br, mut bg, mut bb) = (c[0], c[1], c[2]);
-                        let cape_u = ss(0.32, 0.60, eu);
-                        if cape_u > 0.001 && upright_w > 0.02 {
-                            let d_cape = ((px - q_cape.x) / 16.5).hypot((py - q_cape.y) / 14.5);
-                            if d_cape < 1.0 {
-                                let ca = (1.0 - ss(0.0, 1.0, d_cape)) * 0.76 * upright_w * cape_u;
-                                br = mix(br, 60.0, ca);
-                                bg = mix(bg, 64.0, ca);
-                                bb = mix(bb, 72.0, ca);
+                            let raw_bt = if body_gl > 1e-3 {
+                                (((px - g_top.x) * body_gx + (py - g_top.y) * body_gy) / (body_gl * body_gl.max(22.0))
+                                    + 0.5 * (1.0 - (body_gl / 22.0).min(1.0)))
+                                    .clamp(0.0, 1.0)
+                            } else {
+                                0.32
+                            };
+                            let vert_bt = ((py - (mid_q.y - 16.0)) / 32.0).clamp(0.0, 1.0) * 0.65;
+                            let bt = mix(raw_bt, vert_bt, back_flat_w);
+                            let c = if bt < 0.35 {
+                                mix3([98.0, 102.0, 110.0], [126.0, 130.0, 138.0], bt / 0.35)
+                            } else if bt < 0.68 {
+                                mix3([126.0, 130.0, 138.0], [147.0, 151.0, 159.0], (bt - 0.35) / 0.33)
+                            } else {
+                                mix3([147.0, 151.0, 159.0], [166.0, 170.0, 178.0], (bt - 0.68) / 0.32)
+                            };
+                            let (mut br, mut bg, mut bb) = (c[0], c[1], c[2]);
+                            let cape_u = ss(0.32, 0.60, eu);
+                            if cape_u > 0.001 && upright_w > 0.02 {
+                                let d_cape = ((px - q_cape.x) / 16.5).hypot((py - q_cape.y) / 14.5);
+                                if d_cape < 1.0 {
+                                    let ca = (1.0 - ss(0.0, 1.0, d_cape)) * 0.76 * upright_w * cape_u;
+                                    br = mix(br, 60.0, ca);
+                                    bg = mix(bg, 64.0, ca);
+                                    bb = mix(bb, 72.0, ca);
+                                }
                             }
-                        }
-                        let collar_u = ss(0.60, 0.85, eu);
-                        if v_w > 0.02 && collar_u > 0.001 {
-                            let seg_t = (((px - q_col.x) * vdx + (py - q_col.y) * vdy) * v_inv2).clamp(0.0, 1.0);
-                            let sx = q_col.x + vdx * seg_t;
-                            let sy = q_col.y + vdy * seg_t;
-                            let d_col = (px - sx).hypot(py - sy) / 10.5;
-                            if d_col < 1.0 {
-                                let va = (1.0 - ss(0.15, 1.0, d_col)) * 0.70 * v_w * collar_u;
-                                br = mix(br, 58.0, va);
-                                bg = mix(bg, 62.0, va);
-                                bb = mix(bb, 70.0, va);
+                            let collar_u = ss(0.60, 0.85, eu);
+                            if v_w > 0.02 && collar_u > 0.001 {
+                                let seg_t = (((px - q_col.x) * vdx + (py - q_col.y) * vdy) * v_inv2).clamp(0.0, 1.0);
+                                let sx = q_col.x + vdx * seg_t;
+                                let sy = q_col.y + vdy * seg_t;
+                                let d_col = (px - sx).hypot(py - sy) / 10.5;
+                                if d_col < 1.0 {
+                                    let va = (1.0 - ss(0.15, 1.0, d_col)) * 0.70 * v_w * collar_u;
+                                    br = mix(br, 58.0, va);
+                                    bg = mix(bg, 62.0, va);
+                                    bb = mix(bb, 70.0, va);
+                                }
                             }
-                        }
+                            (br, bg, bb)
+                        };
                         let chest_u = ss(0.38, 0.62, eu);
                         if chest_vis > 0.02 && chest_u > 0.001 {
-                            let a_br = (1.0 - ss(0.08, 1.0, (px - qc.x).hypot(py - qc.y) / 12.2)) * 0.90 * chest_vis;
-                            let a_rf = if front_w > 0.02 {
-                                (1.0 - ss(0.10, 1.0, ((px - qc.x) / ruff_rad).hypot((py - (qc.y + 0.5)) / (ruff_rad * 0.88)))) * 0.86 * front_w
+                            if line_art {
+                                let d_br = (px - qc.x).hypot(py - qc.y) / 12.2;
+                                let a_br = (1.0 - ss(0.45, 1.0, d_br)) * chest_vis;
+                                let a_rf = if front_w > 0.02 {
+                                    let d_rf = ((px - qc.x) / ruff_rad).hypot((py - (qc.y + 0.5)) / (ruff_rad * 0.88));
+                                    (1.0 - ss(0.45, 1.0, d_rf)) * front_w
+                                } else {
+                                    0.0
+                                };
+                                let wa = a_br.max(a_rf) * ss(0.40, 0.54, eu);
+                                if wa > 0.001 {
+                                    br = mix(br, 252.0, wa);
+                                    bg = mix(bg, 251.0, wa);
+                                    bb = mix(bb, 248.0, wa);
+                                }
                             } else {
-                                0.0
-                            };
-                            let wa = a_br.max(a_rf) * chest_u;
-                            if wa > 0.001 {
-                                br = mix(br, fr, wa);
-                                bg = mix(bg, fg, wa);
-                                bb = mix(bb, fb, wa);
+                                let a_br = (1.0 - ss(0.08, 1.0, (px - qc.x).hypot(py - qc.y) / 12.2)) * 0.90 * chest_vis;
+                                let a_rf = if front_w > 0.02 {
+                                    (1.0 - ss(0.10, 1.0, ((px - qc.x) / ruff_rad).hypot((py - (qc.y + 0.5)) / (ruff_rad * 0.88)))) * 0.86 * front_w
+                                } else {
+                                    0.0
+                                };
+                                let wa = a_br.max(a_rf) * chest_u;
+                                if wa > 0.001 {
+                                    br = mix(br, fr, wa);
+                                    bg = mix(bg, fg, wa);
+                                    bb = mix(bb, fb, wa);
+                                }
                             }
                         }
                         (br, bg, bb)
+                    } else if line_art {
+                        let li = (el.part - 1) as usize;
+                        let (hx, hy, dx, dy, len2) = leg_axes[li];
+                        let leg_t = if len2 >= 16.0 {
+                            ((px - hx) * dx + (py - hy) * dy) / len2
+                        } else {
+                            eu
+                        };
+                        let cut = if is_front { 0.40 } else { 0.46 };
+                        let upper = mix3([148.0, 153.0, 163.0], [174.0, 179.0, 188.0], (leg_t / (cut + 0.05)).clamp(0.0, 1.0));
+                        let sock = ss(cut - 0.14, cut + 0.14, leg_t);
+                        let c = mix3(upper, [252.0, 250.0, 247.0], sock);
+                        let far_t = ss(2.5, 9.0, torso_ref_z - cv) * stand_w;
+                        (
+                            c[0] * mix(1.0, 0.87, far_t),
+                            c[1] * mix(1.0, 0.89, far_t),
+                            c[2] * mix(1.0, 0.93, far_t),
+                        )
                     } else {
                         let c = if is_front {
                             let c0 = mix3([146.0, 150.0, 158.0], [206.0, 208.0, 212.0], chest_soft_front);
@@ -2529,6 +2640,17 @@ impl RigRenderer {
                         self.coat_w[idx] = 1.0;
                         self.coat_z[idx] = cv;
                         self.coat_part[idx] = el.part;
+                    } else if line_art {
+                        // Hard Z-winner in LineArt: zero blurred ellipsoid mixing between parts or across sock cuffs
+                        if cv > self.coat_z[idx] {
+                            self.coat_r[idx] = cr;
+                            self.coat_g[idx] = cg;
+                            self.coat_b[idx] = cb;
+                            self.coat_u[idx] = eu;
+                            self.coat_w[idx] = 1.0;
+                            self.coat_z[idx] = cv;
+                            self.coat_part[idx] = el.part;
+                        }
                     } else {
                         let kv = cv - self.coat_z[idx];
                         let sigma = if old_p == el.part { 1.8 } else { 0.85 };
@@ -2567,6 +2689,47 @@ impl RigRenderer {
                 self.coat_w[idx] = 0.0;
             }
         }
+        // Symmetric keyhole close in LineArt: merge narrow PART_BODY slivers sandwiched between FL & FR into one clean seam
+        if line_art && upright_chest > 0.3 {
+            for row in 0..lh {
+                let base = row * lw;
+                let mut col = 0usize;
+                while col < lw {
+                    if self.coat_part[base + col] != PART_BODY as u8 {
+                        col += 1;
+                        continue;
+                    }
+                    let c0 = col;
+                    while col < lw && self.coat_part[base + col] == PART_BODY as u8 {
+                        col += 1;
+                    }
+                    let c1 = col - 1;
+                    if c1 - c0 + 1 <= 12 && c0 > 0 && c1 + 1 < lw {
+                        let li = base + c0 - 1;
+                        let ri = base + c1 + 1;
+                        let pl = self.coat_part[li];
+                        let pr = self.coat_part[ri];
+                        if (pl == 1 || pl == 2)
+                            && (pr == 1 || pr == 2)
+                            && pl != pr
+                            && (self.coat_u[li] >= 0.20 || self.coat_u[ri] >= 0.20)
+                        {
+                            let mid = (c0 + c1) / 2;
+                            for c in c0..=c1 {
+                                let src = if c <= mid { li } else { ri };
+                                let dst = base + c;
+                                self.coat_part[dst] = self.coat_part[src];
+                                self.coat_r[dst] = self.coat_r[src];
+                                self.coat_g[dst] = self.coat_g[src];
+                                self.coat_b[dst] = self.coat_b[src];
+                                self.coat_u[dst] = self.coat_u[src];
+                                self.coat_z[dst] = self.coat_z[src];
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let side_max = lw.max(lh);
         if self.lit_tmp.len() < side_max {
             self.lit_tmp.resize(side_max, 0.0);
@@ -2600,13 +2763,14 @@ impl RigRenderer {
                 }
             }
         };
-        let coat_passes = if scale > 2.2 { 2 } else { 1 };
+        let coat_passes = if line_art { 0 } else if scale > 2.2 { 2 } else { 1 };
         blur_coat_chan(&mut self.coat_r[..area], &self.coat_w[..area], &mut self.lit_tmp, coat_passes);
         blur_coat_chan(&mut self.coat_g[..area], &self.coat_w[..area], &mut self.lit_tmp, coat_passes);
         blur_coat_chan(&mut self.coat_b[..area], &self.coat_w[..area], &mut self.lit_tmp, coat_passes);
 
-        // Smooth distance-weighted 5x5 depth-step occlusion crease pass (silky ~1.8px stroke, zero jaggies/notches)
-        let pose_crease = mix(1.0, 0.30, g_low);
+        // Smooth distance-weighted 5x5 depth-step occlusion crease pass (crisp ink in LineArt, silky stroke in Soft3d)
+        let pose_crease = mix(1.0, if line_art { 0.65 } else { 0.30 }, g_low);
+        let max_dist = if line_art { 1.75 } else { 2.25 };
         for row in 0..lh {
             for col in 0..lw {
                 let idx = row * lw + col;
@@ -2629,7 +2793,7 @@ impl RigRenderer {
                         }
                         let dc = (nc as isize - col as isize) as f32;
                         let dist = dr.hypot(dc);
-                        if dist > 2.25 {
+                        if dist > max_dist {
                             continue;
                         }
                         let nidx = nr * lw + nc;
@@ -2640,15 +2804,29 @@ impl RigRenderer {
                         let z1 = self.coat_z[nidx];
                         let dz_occ = (z1 - z0).max(0.0);
                         let dz_front = (z0 - z1).max(0.0);
-                        let fw = 1.0 - ss(0.85, 2.25, dist);
+                        let fw = if line_art {
+                            1.0 - ss(0.95, 1.75, dist)
+                        } else {
+                            1.0 - ss(0.85, 2.25, dist)
+                        };
                         let c = if (1..=4).contains(&p0) && (1..=4).contains(&p1) {
-                            let mut lc = (ss(2.0, 10.5, dz_occ) * 0.62 * mix(1.0, 0.45, lie_low))
-                                .max(ss(2.6, 11.5, dz_front) * 0.24 * mix(1.0, 0.40, lie_low));
-                            if dz_occ <= 2.0 && dz_front <= 2.6 {
-                                let sit_paw_c = mix(0.22, 0.36, g_low * upright_chest);
-                                lc = lc.max(sit_paw_c * ss(0.42, 0.76, u0));
+                            if line_art {
+                                let mut lc = (ss(1.0, 4.5, dz_occ) * 0.96 * mix(1.0, 0.65, lie_low))
+                                    .max(ss(1.6, 5.5, dz_front) * 0.52 * mix(1.0, 0.65, lie_low));
+                                let adj_leg_c = mix(0.84, 0.96, g_low * upright_chest);
+                                lc = lc.max(adj_leg_c * ss(0.16, 0.30, u0));
+                                lc
+                            } else {
+                                let mut lc = (ss(2.0, 10.5, dz_occ) * 0.62 * mix(1.0, 0.45, lie_low))
+                                    .max(ss(2.6, 11.5, dz_front) * 0.24 * mix(1.0, 0.40, lie_low));
+                                if dz_occ <= 2.0 && dz_front <= 2.6 {
+                                    let sit_paw_c = mix(0.22, 0.36, g_low * upright_chest);
+                                    lc = lc.max(sit_paw_c * ss(0.42, 0.76, u0));
+                                }
+                                lc
                             }
-                            lc
+                        } else if line_art {
+                            ss(2.8, 7.5, dz_occ) * 0.90 * pose_crease
                         } else {
                             (ss(4.8, 14.0, dz_occ) * 0.50 * pose_crease)
                                 .max(ss(5.8, 14.5, dz_front) * 0.16 * pose_crease)
@@ -2661,14 +2839,21 @@ impl RigRenderer {
                 self.coat_crease[idx] = best;
             }
         }
-        blur_coat_chan(&mut self.coat_crease[..area], &self.coat_w[..area], &mut self.lit_tmp, 1);
+        if !line_art {
+            blur_coat_chan(&mut self.coat_crease[..area], &self.coat_w[..area], &mut self.lit_tmp, 1);
+        }
+        let (cr_ink, cg_ink, cb_ink, ca_max) = if line_art {
+            (44.0, 46.0, 54.0, 0.96)
+        } else {
+            (54.0, 58.0, 68.0, 0.62)
+        };
         for idx in 0..area {
             if self.coat_part[idx] != 255 {
-                let ca = self.coat_crease[idx].clamp(0.0, 0.62);
+                let ca = self.coat_crease[idx].clamp(0.0, ca_max);
                 if ca > 0.001 {
-                    self.coat_r[idx] = mix(self.coat_r[idx], 54.0, ca);
-                    self.coat_g[idx] = mix(self.coat_g[idx], 58.0, ca);
-                    self.coat_b[idx] = mix(self.coat_b[idx], 68.0, ca);
+                    self.coat_r[idx] = mix(self.coat_r[idx], cr_ink, ca);
+                    self.coat_g[idx] = mix(self.coat_g[idx], cg_ink, ca);
+                    self.coat_b[idx] = mix(self.coat_b[idx], cb_ink, ca);
                 }
             }
         }
@@ -2790,7 +2975,12 @@ impl RigRenderer {
                     tb.move_to(fq.x + dx, fq.y + 0.8);
                     tb.line_to(fq.x + dx * 0.85, fq.y + 4.2);
                     if let Some(tp) = tb.finish() {
-                        pixmap.stroke_path(&tp, &solid_paint([96, 90, 86], 0.58 * opacity), &round_stroke(0.90), xf, Some(mask));
+                        let (tc, ta, tw) = if line_art {
+                            ([44, 46, 54], 0.88 * opacity, 1.05)
+                        } else {
+                            ([96, 90, 86], 0.58 * opacity, 0.90)
+                        };
+                        pixmap.stroke_path(&tp, &solid_paint(tc, ta), &round_stroke(tw), xf, Some(mask));
                     }
                 }
             }
@@ -2894,8 +3084,9 @@ impl RigRenderer {
             cap_to_p(pixmap, p0, p1, w, &solid_paint(col, a));
         };
 
-        let leg_cream = [248u8, 246, 242];
-        let ink_col = [52u8, 55, 62];
+        let line_art = self.style == RenderStyle::LineArt;
+        let leg_cream = if line_art { [250u8, 249, 246] } else { [248u8, 246, 242] };
+        let ink_col = if line_art { [44u8, 46, 54] } else { [52u8, 55, 62] };
         let rolled = pose.root.roll.abs() > 1.2;
         let roll_w = ss(0.85, 1.95, pose.root.roll.abs());
         let upright_w = 1.0 - roll_w;
@@ -2976,7 +3167,18 @@ impl RigRenderer {
 
             let gh = project(lg.hip);
             let gf = project(lg.foot);
-            let leg_grad = if lg.front {
+            let leg_grad = if line_art {
+                lin_paint(
+                    (gh.x, gh.y),
+                    (gf.x, gf.y),
+                    &[
+                        (0.00, [144, 149, 159], 1.0),
+                        (0.26, [174, 179, 188], 1.0),
+                        (0.52, [246, 245, 242], 1.0),
+                        (1.00, [252, 250, 247], 1.0),
+                    ],
+                )
+            } else if lg.front {
                 lin_paint(
                     (gh.x, gh.y),
                     (gf.x, gf.y),
@@ -3004,7 +3206,9 @@ impl RigRenderer {
 
             // Soft contour halo strictly around rolled (BellyUp/SpinFall) or foreground paws overlapping head/beard
             if paw_ok || foot_ok {
-                let (c_col, c_a, c_pad) = if in_front_of_head {
+                let (c_col, c_a, c_pad) = if line_art {
+                    (ink_col, 0.90, if in_front_of_head { 2.4 } else { 1.9 })
+                } else if in_front_of_head {
                     (ink_col, 0.48, 2.0)
                 } else {
                     ([132, 136, 144], 0.44, 1.5)
@@ -3037,27 +3241,46 @@ impl RigRenderer {
                     tb.move_to(fq.x + dx, fq.y + 0.8);
                     tb.line_to(fq.x + dx * 0.85, fq.y + 4.2);
                     if let Some(tp) = tb.finish() {
-                        pixmap.stroke_path(&tp, &solid_paint([96, 90, 86], 0.62), &round_stroke(0.90), xf, Some(mask));
+                        let (tc, ta, tw) = if line_art {
+                            ([44, 46, 54], 0.88, 1.05)
+                        } else {
+                            ([96, 90, 86], 0.62, 0.90)
+                        };
+                        pixmap.stroke_path(&tp, &solid_paint(tc, ta), &round_stroke(tw), xf, Some(mask));
                     }
                 }
             }
         };
 
-        // Feathered cream-white upturned tummy patch for playful BellyUp (zero hard oval rim)
+        // Feathered cream-white upturned tummy patch for playful BellyUp (warm-pearl radial in LineArt)
         let tummy_w = roll_w * (1.0 - ss(0.05, 0.25, pose.eyes.dizzy));
         if tummy_w > 0.02 {
-            let tum_c = project(v_lerp(v_add(rig.pelvis, rig.back, -4.5), v_add(rig.chest, rig.back, -4.5), 0.5));
-            let tum_p = rad_paint(
-                (tum_c.x, tum_c.y),
-                24.0,
-                &[
-                    (0.00, [248, 244, 239], 0.96 * tummy_w),
-                    (0.58, [238, 235, 230], 0.86 * tummy_w),
-                    (0.84, [186, 189, 195], 0.45 * tummy_w),
-                    (1.00, [146, 150, 158], 0.0),
-                ],
-            );
-            cap_to_p(pixmap, v_add(rig.pelvis, rig.back, -4.5), v_add(rig.chest, rig.back, -4.5), 22.0, &tum_p);
+            let p_t0 = v_add(rig.pelvis, rig.back, -4.5);
+            let p_t1 = v_add(rig.chest, rig.back, -4.5);
+            let tum_c = project(v_lerp(p_t0, p_t1, 0.5));
+            let tum_p = if line_art {
+                rad_paint(
+                    (tum_c.x, tum_c.y),
+                    24.0,
+                    &[
+                        (0.00, [253, 251, 248], 0.96 * tummy_w),
+                        (0.62, [242, 242, 240], 0.88 * tummy_w),
+                        (1.00, [190, 194, 202], 0.0),
+                    ],
+                )
+            } else {
+                rad_paint(
+                    (tum_c.x, tum_c.y),
+                    24.0,
+                    &[
+                        (0.00, [248, 244, 239], 0.96 * tummy_w),
+                        (0.58, [238, 235, 230], 0.86 * tummy_w),
+                        (0.84, [186, 189, 195], 0.45 * tummy_w),
+                        (1.00, [146, 150, 158], 0.0),
+                    ],
+                )
+            };
+            cap_to_p(pixmap, p_t0, p_t1, 22.0, &tum_p);
         }
 
         // Rolled Pass-A legs (BellyUp/SpinFall)
@@ -3069,21 +3292,37 @@ impl RigRenderer {
             }
         }
 
-        // Smooth RadialGradient round pom-pom ball tail
+        // Round pom-pom ball tail (bright top-lit gradient + ink rim in LineArt, RadialGradient in Soft3d)
         if profile.tail_pom_r > 0.0 {
             let tip = rig.tail[rig.tail_n];
             if vis(tip, PART_TAIL, profile.tail_pom_r * 0.85) {
+                let rx = profile.tail_pom_r * 0.96;
+                let ry = profile.tail_pom_r * 0.92;
                 let qt = project(tip);
-                let pom_p = rad_paint(
-                    (qt.x - 1.6, qt.y - 2.0),
-                    profile.tail_pom_r * 1.25,
-                    &[
-                        (0.00, [212, 215, 222], 1.0),
-                        (0.48, [164, 168, 176], 1.0),
-                        (1.00, [116, 120, 128], 1.0),
-                    ],
-                );
-                ell_paint(pixmap, tip, profile.tail_pom_r * 0.96, profile.tail_pom_r * 0.92, &pom_p);
+                if line_art {
+                    ell_at(pixmap, tip, rx + 1.15, ry + 1.15, [44, 46, 54], 0.88);
+                    let pom_p = rad_paint(
+                        (qt.x - 1.6, qt.y - 2.0),
+                        profile.tail_pom_r * 1.25,
+                        &[
+                            (0.00, [206, 210, 218], 1.0),
+                            (0.52, [166, 171, 181], 1.0),
+                            (1.00, [132, 137, 147], 1.0),
+                        ],
+                    );
+                    ell_paint(pixmap, tip, rx, ry, &pom_p);
+                } else {
+                    let pom_p = rad_paint(
+                        (qt.x - 1.6, qt.y - 2.0),
+                        profile.tail_pom_r * 1.25,
+                        &[
+                            (0.00, [212, 215, 222], 1.0),
+                            (0.48, [164, 168, 176], 1.0),
+                            (1.00, [116, 120, 128], 1.0),
+                        ],
+                    );
+                    ell_paint(pixmap, tip, rx, ry, &pom_p);
+                }
             }
         }
 
@@ -3098,6 +3337,70 @@ impl RigRenderer {
             }
             let beard_vis = vis_body(rig.hp(0.0, -5.6, 26.5), 9.5) || vis_body(rig.hp(0.0, -5.6, 22.0), 8.0);
             if !beard_vis {
+                return;
+            }
+            let build_beard_ring = || -> Option<SkPath> {
+                let mut ring = Vec::with_capacity(14);
+                for &(lx, ly, lz) in &[
+                    (0.0f32, -0.8f32, 25.8f32),
+                    (5.2, -1.2, 25.0),
+                    (9.8, -2.8, 24.0),
+                    (13.6, -5.4, 22.8),
+                    (13.0, -9.0, 22.4),
+                    (10.6, -12.6, 22.0),
+                    (5.2, -15.2, 21.6),
+                    (0.0, -15.8, 22.0),
+                    (-5.2, -15.2, 21.6),
+                    (-10.6, -12.6, 22.0),
+                    (-13.0, -9.0, 22.4),
+                    (-13.6, -5.4, 22.8),
+                    (-9.8, -2.8, 24.0),
+                    (-5.2, -1.2, 25.0),
+                ] {
+                    let qp = project(rig.hp(lx, ly, lz));
+                    ring.push((qp.x, qp.y));
+                }
+                let mut bb = PathBuilder::new();
+                let n = ring.len();
+                bb.move_to(0.5 * (ring[n - 1].0 + ring[0].0), 0.5 * (ring[n - 1].1 + ring[0].1));
+                for i in 0..n {
+                    let cur = ring[i];
+                    let nxt = ring[(i + 1) % n];
+                    bb.quad_to(cur.0, cur.1, 0.5 * (cur.0 + nxt.0), 0.5 * (cur.1 + nxt.1));
+                }
+                bb.close();
+                bb.finish()
+            };
+            if line_art {
+                // 2-pass union-inked beard: outset ink shapes first, bright pearl radial fill on top (zero internal seam cuts)
+                let ring_path = if away_w < 0.05 { build_beard_ring() } else { None };
+                let ink_p = solid_paint([44, 46, 54], 0.82);
+                cap_to_p(pixmap, rig.hp(0.0, -5.4, 14.8), rig.hp(0.0, -5.2, 24.8), 12.8 * hs, &ink_p);
+                cap_to_p(pixmap, rig.hp(0.0, -11.6, 8.6), rig.hp(0.0, -11.2, 24.4), 13.6 * hs, &ink_p);
+                for sx in [1.0f32, -1.0f32] {
+                    ell_paint(pixmap, rig.hp(sx * 6.2, -6.2, 21.4), 7.7 * hs, 6.5 * hs, &ink_p);
+                }
+                if let Some(ref bp) = ring_path {
+                    pixmap.stroke_path(bp, &ink_p, &round_stroke(2.2 * hs), xf, Some(mask));
+                }
+                let bc = project(rig.hp(0.0, -6.2, 22.8));
+                let pearl_p = rad_paint(
+                    (bc.x, bc.y - 2.0),
+                    20.0 * hs,
+                    &[
+                        (0.00, [254, 253, 250], 1.0),
+                        (0.62, [248, 247, 244], 1.0),
+                        (1.00, [232, 235, 240], 1.0),
+                    ],
+                );
+                cap_to_p(pixmap, rig.hp(0.0, -5.4, 14.8), rig.hp(0.0, -5.2, 24.8), 10.6 * hs, &pearl_p);
+                cap_to_p(pixmap, rig.hp(0.0, -11.6, 8.6), rig.hp(0.0, -11.2, 24.4), 11.4 * hs, &pearl_p);
+                for sx in [1.0f32, -1.0f32] {
+                    ell_paint(pixmap, rig.hp(sx * 6.2, -6.2, 21.4), 6.6 * hs, 5.4 * hs, &pearl_p);
+                }
+                if let Some(ref bp) = ring_path {
+                    pixmap.fill_path(bp, &pearl_p, FillRule::Winding, xf, Some(mask));
+                }
                 return;
             }
             // Full boxy deep white Schnauzer beard & white upper throat (stays below dark snout bridge y <= -0.2)
@@ -3150,36 +3453,7 @@ impl RigRenderer {
             }
             // D. Subtle fluffy scalloped boxy front beard contour (front/side views only; hidden when facing away)
             if away_w < 0.05 {
-                let mut ring = Vec::with_capacity(14);
-                for &(lx, ly, lz) in &[
-                    (0.0f32, -0.8f32, 25.8f32),
-                    (5.2, -1.2, 25.0),
-                    (9.8, -2.8, 24.0),
-                    (13.6, -5.4, 22.8),
-                    (13.0, -9.0, 22.4),
-                    (10.6, -12.6, 22.0),
-                    (5.2, -15.2, 21.6),
-                    (0.0, -15.8, 22.0),
-                    (-5.2, -15.2, 21.6),
-                    (-10.6, -12.6, 22.0),
-                    (-13.0, -9.0, 22.4),
-                    (-13.6, -5.4, 22.8),
-                    (-9.8, -2.8, 24.0),
-                    (-5.2, -1.2, 25.0),
-                ] {
-                    let qp = project(rig.hp(lx, ly, lz));
-                    ring.push((qp.x, qp.y));
-                }
-                let mut bb = PathBuilder::new();
-                let n = ring.len();
-                bb.move_to(0.5 * (ring[n - 1].0 + ring[0].0), 0.5 * (ring[n - 1].1 + ring[0].1));
-                for i in 0..n {
-                    let cur = ring[i];
-                    let nxt = ring[(i + 1) % n];
-                    bb.quad_to(cur.0, cur.1, 0.5 * (cur.0 + nxt.0), 0.5 * (cur.1 + nxt.1));
-                }
-                bb.close();
-                if let Some(bp) = bb.finish() {
+                if let Some(bp) = build_beard_ring() {
                     pixmap.fill_path(&bp, &beard_p, FillRule::Winding, xf, Some(mask));
                 }
             }
@@ -3190,19 +3464,33 @@ impl RigRenderer {
             let qh = project(rig.head);
             let sk_rx = (profile.skull[0] * rig.head_x.x).hypot(profile.skull[2] * rig.head_z.x) * hs * 1.04;
             let sk_ry = profile.skull[1] * hs * 1.03;
-            let back_skull_p = rad_paint(
-                (qh.x, qh.y - 1.5),
-                sk_rx.max(sk_ry) * 1.15,
-                &[
-                    (0.00, [118, 122, 130], away_w),
-                    (0.55, [98, 102, 110], away_w),
-                    (0.80, [86, 90, 98], away_w),
-                    (0.94, [86, 90, 98], away_w * 0.55),
-                    (1.00, [86, 90, 98], 0.0),
-                ],
-            );
-            cap_to_a(pixmap, rig.neck, rig.head, 18.5 * hs, [96, 100, 108], away_w);
-            ell_paint(pixmap, rig.head, sk_rx, sk_ry, &back_skull_p);
+            if line_art {
+                let back_skull_p = rad_paint(
+                    (qh.x, qh.y - 3.0),
+                    sk_rx.max(sk_ry) * 1.15,
+                    &[
+                        (0.00, [168, 173, 183], away_w),
+                        (0.60, [142, 147, 157], away_w),
+                        (1.00, [126, 131, 141], away_w),
+                    ],
+                );
+                cap_to_a(pixmap, rig.neck, rig.head, 18.5 * hs, [142, 147, 157], away_w);
+                ell_paint(pixmap, rig.head, sk_rx, sk_ry, &back_skull_p);
+            } else {
+                let back_skull_p = rad_paint(
+                    (qh.x, qh.y - 1.5),
+                    sk_rx.max(sk_ry) * 1.15,
+                    &[
+                        (0.00, [118, 122, 130], away_w),
+                        (0.55, [98, 102, 110], away_w),
+                        (0.80, [86, 90, 98], away_w),
+                        (0.94, [86, 90, 98], away_w * 0.55),
+                        (1.00, [86, 90, 98], 0.0),
+                    ],
+                );
+                cap_to_a(pixmap, rig.neck, rig.head, 18.5 * hs, [96, 100, 108], away_w);
+                ell_paint(pixmap, rig.head, sk_rx, sk_ry, &back_skull_p);
+            }
         }
         if profile.folded_ears {
             for (part, side, ep) in [(PART_EAR_L, 1.0f32, pose.ear_l), (PART_EAR_R, -1.0f32, pose.ear_r)] {
@@ -3268,22 +3556,47 @@ impl RigRenderer {
                 }
                 eb.close();
                 if let Some(ep_path) = eb.finish() {
-                    let ear_grad = lin_paint(
-                        pts2d[0],
-                        pts2d[7],
-                        &[
-                            (0.00, [120, 124, 132], 1.0),
-                            (0.55, [114, 118, 126], 1.0),
-                            (1.00, [106, 110, 118], 1.0),
-                        ],
-                    );
-                    pixmap.fill_path(&ep_path, &ear_grad, FillRule::Winding, xf, Some(mask));
+                    if line_art {
+                        let ear_grad = lin_paint(
+                            pts2d[0],
+                            pts2d[7],
+                            &[
+                                (0.00, [158, 163, 173], 1.0),
+                                (0.55, [140, 145, 155], 1.0),
+                                (1.00, [124, 129, 139], 1.0),
+                            ],
+                        );
+                        pixmap.fill_path(&ep_path, &ear_grad, FillRule::Winding, xf, Some(mask));
+                    } else {
+                        let ear_grad = lin_paint(
+                            pts2d[0],
+                            pts2d[7],
+                            &[
+                                (0.00, [120, 124, 132], 1.0),
+                                (0.55, [114, 118, 126], 1.0),
+                                (1.00, [106, 110, 118], 1.0),
+                            ],
+                        );
+                        pixmap.fill_path(&ep_path, &ear_grad, FillRule::Winding, xf, Some(mask));
+                    }
                 }
             }
         }
 
-        // Dark charcoal skull/eye-mask, dark snout-bridge strip, snowy brows & boxy white beard + white throat (Photo 2)
-        {
+        // Skull/eye-mask, snout-bridge strip, snowy brows & boxy white beard (bright silver-slate gradient in LineArt)
+        if line_art {
+            let hd = project(rig.hp(0.0, 4.5, 2.0));
+            let hd_p = rad_paint(
+                (hd.x, hd.y - 3.5 * hs),
+                22.5 * hs,
+                &[
+                    (0.00, [164, 169, 179], 1.0),
+                    (0.58, [138, 143, 153], 1.0),
+                    (1.00, [120, 125, 135], 1.0),
+                ],
+            );
+            ell_paint(pixmap, rig.hp(0.0, 4.5, 2.0), 19.8 * hs, 17.8 * hs, &hd_p);
+        } else {
             // Rich dark charcoal head dome & eye-mask over the lighter salt-and-pepper base fur
             let hd = project(rig.hp(0.0, 4.5, 2.0));
             let hd_p = rad_paint(
@@ -3324,17 +3637,19 @@ impl RigRenderer {
                 let p_tip_l = lerp_pt(q_tip, q_in, 0.22);
                 let p_tip_r = lerp_pt(q_tip, q_out, 0.22);
 
-                // Layer 1: Soft cast shadow strictly underneath the lower V edge
-                let sh_edge = 0.95 * hs;
-                let sh_dy = 1.45 * hs + lift.max(0.0) * 1.4;
-                let mut shb = PathBuilder::new();
-                shb.move_to(p_start.0, p_start.1 + sh_edge);
-                shb.line_to(p_tip_l.0, p_tip_l.1 + sh_dy);
-                shb.quad_to(q_tip.x, q_tip.y + sh_dy, p_tip_r.0, p_tip_r.1 + sh_dy);
-                shb.line_to(p_end.0, p_end.1 + sh_edge);
-                if let Some(shp) = shb.finish() {
-                    let sh_a = 0.28 * flap_a * (1.0 - 0.30 * lift.max(0.0));
-                    pixmap.stroke_path(&shp, &solid_paint([34, 38, 46], sh_a), &round_stroke(2.1 * hs), xf, Some(mask));
+                // Layer 1: Soft cast shadow strictly underneath the lower V edge (Soft3d only)
+                if !line_art {
+                    let sh_edge = 0.95 * hs;
+                    let sh_dy = 1.45 * hs + lift.max(0.0) * 1.4;
+                    let mut shb = PathBuilder::new();
+                    shb.move_to(p_start.0, p_start.1 + sh_edge);
+                    shb.line_to(p_tip_l.0, p_tip_l.1 + sh_dy);
+                    shb.quad_to(q_tip.x, q_tip.y + sh_dy, p_tip_r.0, p_tip_r.1 + sh_dy);
+                    shb.line_to(p_end.0, p_end.1 + sh_edge);
+                    if let Some(shp) = shb.finish() {
+                        let sh_a = 0.28 * flap_a * (1.0 - 0.30 * lift.max(0.0));
+                        pixmap.stroke_path(&shp, &solid_paint([34, 38, 46], sh_a), &round_stroke(2.1 * hs), xf, Some(mask));
+                    }
                 }
 
                 // Layer 2: Clean open lower-V inverted-triangle contour line (no top arch, no dark fill)
@@ -3344,7 +3659,11 @@ impl RigRenderer {
                 vb.quad_to(q_tip.x, q_tip.y, p_tip_r.0, p_tip_r.1);
                 vb.line_to(p_end.0, p_end.1);
                 if let Some(vp) = vb.finish() {
-                    pixmap.stroke_path(&vp, &solid_paint([36, 40, 48], 0.72 * flap_a), &round_stroke(1.25 * hs), xf, Some(mask));
+                    if line_art {
+                        pixmap.stroke_path(&vp, &solid_paint([44, 46, 54], 0.95 * flap_a), &round_stroke(1.55 * hs), xf, Some(mask));
+                    } else {
+                        pixmap.stroke_path(&vp, &solid_paint([36, 40, 48], 0.72 * flap_a), &round_stroke(1.25 * hs), xf, Some(mask));
+                    }
                 }
             }
         }
@@ -3353,18 +3672,30 @@ impl RigRenderer {
             if skull_vis {
                 // Pepper's signature dark salt-and-pepper top-of-snout bridge strip (fade smoothly when facing away!)
                 if away_w < 0.98 {
-                    cap_to_a(pixmap, rig.hp(0.0, 1.0, 13.5), rig.hp(0.0, 0.2, 25.2), 6.8 * hs, [66, 70, 78], 0.88 * (1.0 - away_w));
+                    if line_art {
+                        cap_to_a(pixmap, rig.hp(0.0, 1.0, 13.5), rig.hp(0.0, 0.2, 25.2), 6.8 * hs, [98, 103, 114], 0.88 * (1.0 - away_w));
+                    } else {
+                        cap_to_a(pixmap, rig.hp(0.0, 1.0, 13.5), rig.hp(0.0, 0.2, 25.2), 6.8 * hs, [66, 70, 78], 0.88 * (1.0 - away_w));
+                    }
                 }
 
                 let cr = project(rig.hp(0.0, 13.8, 3.0));
-                let cr_p = rad_paint(
-                    (cr.x, cr.y),
-                    10.5 * hs,
-                    &[(0.0, [176, 180, 188], 0.55), (1.0, [112, 116, 124], 0.0)],
-                );
+                let cr_p = if line_art {
+                    rad_paint(
+                        (cr.x, cr.y),
+                        10.5 * hs,
+                        &[(0.0, [196, 200, 208], 0.45), (1.0, [164, 169, 179], 0.0)],
+                    )
+                } else {
+                    rad_paint(
+                        (cr.x, cr.y),
+                        10.5 * hs,
+                        &[(0.0, [176, 180, 188], 0.55), (1.0, [112, 116, 124], 0.0)],
+                    )
+                };
                 ell_paint(pixmap, rig.hp(0.0, 13.8, 3.0), 10.0 * hs, 4.0 * hs, &cr_p);
 
-                // Soft, slightly shorter cloudy-fur snowy eyebrows with continuous smoothstep depth fade
+                // Snowy eyebrows (crisp single stroke in LineArt, soft 3-layer fur cloud in Soft3d)
                 let head_y_cam = rig.head_y.y * SE + rig.head_y.z * CE;
                 for sx in [1.0f32, -1.0f32] {
                     let brow_f = head_x_cam * sx * 0.38 + head_y_cam * 0.34 + face_z * 0.86;
@@ -3374,7 +3705,7 @@ impl RigRenderer {
                     let q_brow = project(rig.hp(sx * 8.0, 10.8, 13.6));
                     let occ_b = self.depth_at(q_brow.x, q_brow.y, !(1u32 << (PART_BODY as u32)));
                     let depth_fade = ss(-1.5, 4.5, q_brow.depth - occ_b + 5.5);
-                    let brow_a = ss(-0.04, 0.24, brow_f) * depth_fade * 0.92;
+                    let brow_a = ss(-0.04, 0.24, brow_f) * depth_fade * if line_art { 1.0 } else { 0.92 };
                     if brow_a <= 0.02 {
                         continue;
                     }
@@ -3385,9 +3716,13 @@ impl RigRenderer {
                     bb.move_to(p0.x, p0.y);
                     bb.quad_to(pm.x, pm.y, p1.x, p1.y);
                     if let Some(bp) = bb.finish() {
-                        pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.22), &round_stroke(4.6 * hs), xf, Some(mask));
-                        pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.42), &round_stroke(3.4 * hs), xf, Some(mask));
-                        pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.72), &round_stroke(2.1 * hs), xf, Some(mask));
+                        if line_art {
+                            pixmap.stroke_path(&bp, &solid_paint([252, 251, 248], brow_a), &round_stroke(2.7 * hs), xf, Some(mask));
+                        } else {
+                            pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.22), &round_stroke(4.6 * hs), xf, Some(mask));
+                            pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.42), &round_stroke(3.4 * hs), xf, Some(mask));
+                            pixmap.stroke_path(&bp, &solid_paint([242, 242, 240], brow_a * 0.72), &round_stroke(2.1 * hs), xf, Some(mask));
+                        }
                     }
                 }
             }
@@ -3405,6 +3740,7 @@ impl RigRenderer {
     }
 
     fn draw_face(&self, pixmap: &mut Pixmap, rig: &SolvedRig, pose: &PetPose, profile: &PetProfile, scale: f32, hi: bool, xf: Transform) {
+        let line_art = self.style == RenderStyle::LineArt;
         let h_min = 0.95 / scale.max(0.2);
         let open = pose.eyes.open.clamp(0.0, 1.25);
         let happy = clamp01(pose.eyes.happy);
@@ -3482,9 +3818,8 @@ impl RigRenderer {
                     if cnt > 5 {
                         pb.close();
                         if let Some(fp) = pb.finish() {
-                            pixmap.fill_path(&fp, &solid_paint(pupil, b), FillRule::Winding, xf, None);
-                            // Deep glossy button eyes with clipped warm espresso lower iris gradient
-                            if profile.furnish.is_some() {
+                            if line_art && profile.furnish.is_some() {
+                                pixmap.fill_path(&fp, &solid_paint([24, 18, 16], b), FillRule::Winding, xf, None);
                                 let ic = dec(0.0, -1.5);
                                 if ic.ok {
                                     let ir = profile.eye_r * 1.05;
@@ -3494,15 +3829,40 @@ impl RigRenderer {
                                         Point::from_xy(ic.u, ic.v),
                                         ir,
                                         vec![
-                                            GradientStop::new(0.0, Color::from_rgba8(126, 78, 42, (b * 0.72 * 255.0).round() as u8)),
-                                            GradientStop::new(0.55, Color::from_rgba8(74, 43, 22, (b * 0.36 * 255.0).round() as u8)),
-                                            GradientStop::new(1.0, Color::from_rgba8(20, 17, 16, 0)),
+                                            GradientStop::new(0.0, Color::from_rgba8(118, 72, 38, (b * 0.62 * 255.0).round() as u8)),
+                                            GradientStop::new(0.55, Color::from_rgba8(72, 42, 22, (b * 0.30 * 255.0).round() as u8)),
+                                            GradientStop::new(1.0, Color::from_rgba8(24, 18, 16, 0)),
                                         ],
                                         SpreadMode::Pad,
                                         Transform::identity(),
                                     ) {
                                         iris_paint.shader = sh;
                                         pixmap.fill_path(&fp, &iris_paint, FillRule::Winding, xf, None);
+                                    }
+                                }
+                            } else {
+                                pixmap.fill_path(&fp, &solid_paint(pupil, b), FillRule::Winding, xf, None);
+                                // Deep glossy button eyes with clipped warm espresso lower iris gradient
+                                if profile.furnish.is_some() {
+                                    let ic = dec(0.0, -1.5);
+                                    if ic.ok {
+                                        let ir = profile.eye_r * 1.05;
+                                        let mut iris_paint = Paint { anti_alias: true, ..Paint::default() };
+                                        if let Some(sh) = RadialGradient::new(
+                                            Point::from_xy(ic.u, ic.v),
+                                            Point::from_xy(ic.u, ic.v),
+                                            ir,
+                                            vec![
+                                                GradientStop::new(0.0, Color::from_rgba8(126, 78, 42, (b * 0.72 * 255.0).round() as u8)),
+                                                GradientStop::new(0.55, Color::from_rgba8(74, 43, 22, (b * 0.36 * 255.0).round() as u8)),
+                                                GradientStop::new(1.0, Color::from_rgba8(20, 17, 16, 0)),
+                                            ],
+                                            SpreadMode::Pad,
+                                            Transform::identity(),
+                                        ) {
+                                            iris_paint.shader = sh;
+                                            pixmap.fill_path(&fp, &iris_paint, FillRule::Winding, xf, None);
+                                        }
                                     }
                                 }
                             }
@@ -3613,7 +3973,8 @@ impl RigRenderer {
                     0.82,
                     0.82,
                 ) {
-                    pixmap.fill_path(&hp, &solid_paint([255, 245, 235], na * 0.72), FillRule::Winding, xf, None);
+                    let hl_a = if line_art { na * 0.90 } else { na * 0.72 };
+                    pixmap.fill_path(&hp, &solid_paint([255, 245, 235], hl_a), FillRule::Winding, xf, None);
                 }
                 // Gentle tiny downward-curving puppy mouth line (front/3-4 only to keep side profile beard clean)
                 if pose.mouth_open <= 0.03 && face_z > 0.30 {
@@ -3625,7 +3986,11 @@ impl RigRenderer {
                     mb.move_to(ml.x, ml.y);
                     mb.quad_to(mp.x, mp.y - 0.50, mr.x, mr.y);
                     if let Some(mp_p) = mb.finish() {
-                        pixmap.stroke_path(&mp_p, &solid_paint([62, 54, 52], ma * 0.78), &round_stroke(0.82), xf, None);
+                        if line_art {
+                            pixmap.stroke_path(&mp_p, &solid_paint([44, 46, 54], ma * 0.92), &round_stroke(1.0), xf, None);
+                        } else {
+                            pixmap.stroke_path(&mp_p, &solid_paint([62, 54, 52], ma * 0.78), &round_stroke(0.82), xf, None);
+                        }
                     }
                 }
             }
@@ -3873,14 +4238,16 @@ impl RigRenderer {
             pixmap.fill_path(&p, &solid_paint(profile.sticker, 1.0), FillRule::Winding, xf, None);
         }
 
+        let line_art = self.style == RenderStyle::LineArt;
         // Pass 2: Fur silhouette
         let fur_loops = self.marching_squares(99, 0.0, 1, full_bb);
         let fur_path = Self::loops_to_path(&fur_loops);
         if let Some(ref p) = fur_path {
-            pixmap.fill_path(p, &solid_paint(profile.fur, 1.0), FillRule::Winding, xf, None);
+            let base_fur = if line_art { [148, 153, 163] } else { profile.fur };
+            pixmap.fill_path(p, &solid_paint(base_fur, 1.0), FillRule::Winding, xf, None);
         }
 
-        // Pass 2b: Orange tabby stripes OR Schnauzer white coat furnishings clipped to fur silhouette
+        // Pass 2b: Orange tabby stripes OR Schnauzer coat clipped to fur silhouette
         if let (Some(stripe), Some(ref p)) = (profile.stripe, &fur_path) {
             let need = (pixmap.width() * pixmap.height()) as usize;
             if self.mask_buf.len() != need {
@@ -3896,13 +4263,19 @@ impl RigRenderer {
             if let Some(mut mask) = Mask::new(pixmap.width(), pixmap.height()) {
                 mask.fill_path(p, FillRule::Winding, true, xf);
                 self.draw_schnauzer_coat(pixmap, &rig, pose, &profile, furnish, scale, xf, &mask);
-                self.draw_lit_shading(pixmap, scale, xf, &mask);
+                if !line_art {
+                    self.draw_lit_shading(pixmap, scale, xf, &mask);
+                }
             }
         }
 
-        // Pass 2c: Scheme A soft graphite contour inside the white die-cut sticker (3D figurine aesthetic)
+        // Pass 2c: Contour inside the white die-cut sticker (crisp ink in LineArt, soft graphite in Soft3d)
         if let (Some(_ink), Some(ref p)) = (profile.ink, &fur_path) {
-            pixmap.stroke_path(p, &solid_paint([52, 55, 62], 0.42), &round_stroke(0.85), xf, None);
+            if line_art {
+                pixmap.stroke_path(p, &solid_paint([44, 46, 54], 1.0), &round_stroke(1.9), xf, None);
+            } else {
+                pixmap.stroke_path(p, &solid_paint([52, 55, 62], 0.42), &round_stroke(0.85), xf, None);
+            }
         }
 
         // Pass 2d: Front/side held ball layered between lower chin and upper mustache/nose
@@ -3928,10 +4301,15 @@ impl RigRenderer {
                         }
                     };
                     // Subtle upper-lip contact shadow + snowy upper mustache clasping top of ball cleanly below nose
-                    draw_clasp(pixmap, rig.hp(0.0, -7.2, 29.2), 6.2 * hs, 2.0 * hs, [56, 48, 46], 0.42);
-                    draw_clasp(pixmap, rig.hp(5.2, -5.6, 28.2), 5.8 * hs, 3.8 * hs, furnish, 0.99);
-                    draw_clasp(pixmap, rig.hp(-5.2, -5.6, 28.2), 5.8 * hs, 3.8 * hs, furnish, 0.99);
-                    draw_clasp(pixmap, rig.hp(0.0, -4.8, 28.8), 5.6 * hs, 3.4 * hs, furnish, 0.99);
+                    let (lip_col, lip_a, clasp_col) = if line_art {
+                        ([44, 46, 54], 0.72, [252, 250, 247])
+                    } else {
+                        ([56, 48, 46], 0.42, furnish)
+                    };
+                    draw_clasp(pixmap, rig.hp(0.0, -7.2, 29.2), 6.2 * hs, 2.0 * hs, lip_col, lip_a);
+                    draw_clasp(pixmap, rig.hp(5.2, -5.6, 28.2), 5.8 * hs, 3.8 * hs, clasp_col, 0.99);
+                    draw_clasp(pixmap, rig.hp(-5.2, -5.6, 28.2), 5.8 * hs, 3.8 * hs, clasp_col, 0.99);
+                    draw_clasp(pixmap, rig.hp(0.0, -4.8, 28.8), 5.6 * hs, 3.4 * hs, clasp_col, 0.99);
                 }
             }
         }
@@ -5235,6 +5613,78 @@ pub fn render_schnauzer_promo_2x4(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Export an 8-column x 2-row comparison sheet (Row 1 = Soft3d, Row 2 = LineArt).
+pub fn render_style_comparison(out_path: &Path) -> Result<(), String> {
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    let cw: u32 = 240;
+    let ch: u32 = 240;
+    let cols: u32 = 8;
+    let rows: u32 = 2;
+    let div_h: u32 = 4;
+    let w = cw * cols;
+    let h = ch * rows + div_h;
+    let mut sheet = Pixmap::new(w, h).ok_or("failed to allocate style comparison pixmap")?;
+    sheet.fill(Color::from_rgba8(0xF4, 0xF1, 0xEA, 0xFF));
+
+    // Subtle divider bar between Row 1 (Soft3d) and Row 2 (LineArt)
+    let mut div_pb = PathBuilder::new();
+    div_pb.move_to(0.0, ch as f32);
+    div_pb.line_to(w as f32, ch as f32);
+    div_pb.line_to(w as f32, (ch + div_h) as f32);
+    div_pb.line_to(0.0, (ch + div_h) as f32);
+    div_pb.close();
+    if let Some(dp) = div_pb.finish() {
+        sheet.fill_path(&dp, &solid_paint([68, 70, 78], 0.35), FillRule::Winding, Transform::identity(), None);
+    }
+
+    let cases: &[(ClipId, f32, f32, bool)] = &[
+        (ClipId::Idle, 0.0, -35.0 * DEG, false),
+        (ClipId::Walk, 0.25, -90.0 * DEG, false),
+        (ClipId::Walk, 0.20, -45.0 * DEG, false),
+        (ClipId::Sit, 0.0, 0.0 * DEG, false),
+        (ClipId::Sploot, 0.25, -35.0 * DEG, true),
+        (ClipId::Sleep, 0.25, -55.0 * DEG, false),
+        (ClipId::BellyUp, 0.25, -35.0 * DEG, false),
+        (ClipId::Idle, 0.0, 145.0 * DEG, false),
+    ];
+
+    let scale = 2.2;
+    let mut renderer = RigRenderer::new();
+    let mut cell = Pixmap::new(cw, ch).ok_or("failed to allocate style comparison cell")?;
+    let paint = PixmapPaint::default();
+
+    for (ri, &style) in [RenderStyle::Soft3d, RenderStyle::LineArt].iter().enumerate() {
+        renderer.set_style(style);
+        let y0 = if ri == 0 { 0i32 } else { (ch + div_h) as i32 };
+        for (ci, &(clip, phase, yaw, sploot_pant)) in cases.iter().enumerate() {
+            cell.fill(Color::from_rgba8(0xF4, 0xF1, 0xEA, 0xFF));
+            let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, clip, phase, yaw);
+            pose.root.yaw += yaw;
+            if sploot_pant {
+                pose.tongue = 0.9;
+                pose.mouth_open = 0.0;
+                pose.eyes.open = 0.72;
+                pose.eyes.happy = 0.35;
+                pose.fx.zzz = 0.0;
+            }
+            let oy = match clip {
+                ClipId::BellyUp => 176.0,
+                ClipId::Sploot | ClipId::Sleep => 168.0,
+                _ => 178.0,
+            };
+            renderer.render_at(&mut cell, &pose, PetId::Schnauzer, cw as f32 * 0.5, oy, scale, false);
+            sheet.draw_pixmap((ci as u32 * cw) as i32, y0, cell.as_ref(), &paint, Transform::identity(), None);
+        }
+    }
+
+    sheet.save_png(out_path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5629,5 +6079,141 @@ mod tests {
                 "Pant 180 deg ph={phase:.2} mid-back local luminance step too steep: {max_step:.2}"
             );
         }
+    }
+
+    #[test]
+    fn line_art_style_renders_crisp_dark_outline_and_differs_from_soft3d() {
+        let mut r = RigRenderer::new();
+        let mut pm_soft = Pixmap::new(320, 320).unwrap();
+        let mut pm_line = Pixmap::new(320, 320).unwrap();
+        let yaw = -35.0 * DEG;
+        let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Idle, 0.0, yaw);
+        pose.root.yaw += yaw;
+        r.set_style(RenderStyle::Soft3d);
+        r.render_frame(&mut pm_soft, &pose, PetId::Schnauzer, 160.0, 224.0, 2.0, false);
+        r.set_style(RenderStyle::LineArt);
+        r.render_frame(&mut pm_line, &pose, PetId::Schnauzer, 160.0, 224.0, 2.0, false);
+
+        let mut dark_soft = 0usize;
+        let mut dark_line = 0usize;
+        let mut diff_px = 0usize;
+        for (a, b) in pm_soft.data().chunks_exact(4).zip(pm_line.data().chunks_exact(4)) {
+            if a[3] > 200 && a[0] < 65 && a[1] < 65 && a[2] < 72 {
+                dark_soft += 1;
+            }
+            if b[3] > 200 && b[0] < 65 && b[1] < 65 && b[2] < 72 {
+                dark_line += 1;
+            }
+            if (a[0] as i32 - b[0] as i32).abs()
+                + (a[1] as i32 - b[1] as i32).abs()
+                + (a[2] as i32 - b[2] as i32).abs()
+                > 24
+            {
+                diff_px += 1;
+            }
+        }
+        assert!(dark_line > 600, "expected crisp dark ink pixels in LineArt, got {dark_line}");
+        assert!(
+            dark_line > dark_soft + 200,
+            "expected LineArt to have noticeably stronger dark ink outline than Soft3d (line={dark_line}, soft={dark_soft})"
+        );
+        assert!(diff_px > 1500, "expected Soft3d and LineArt renders to differ visibly (diff_px={diff_px})");
+    }
+
+    #[test]
+    fn line_art_style_diagonal_walk_is_mirror_symmetric() {
+        let mut r = RigRenderer::new();
+        r.set_style(RenderStyle::LineArt);
+        let mut pm_l = Pixmap::new(260, 260).unwrap();
+        let mut pm_r = Pixmap::new(260, 260).unwrap();
+        let mut p_l = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Walk, 0.25, -45.0 * DEG);
+        p_l.root.yaw += -45.0 * DEG;
+        let mut p_r_mirror = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::Walk, 0.75, 45.0 * DEG);
+        p_r_mirror.root.yaw += 45.0 * DEG;
+        p_r_mirror.head.yaw = -p_l.head.yaw;
+        p_r_mirror.head.roll = -p_l.head.roll;
+        p_r_mirror.tail.side = -p_l.tail.side;
+        p_r_mirror.tail.curl_side = -p_l.tail.curl_side;
+        p_r_mirror.pelvis.x = -p_l.pelvis.x;
+        r.render_frame(&mut pm_l, &p_l, PetId::Schnauzer, 130.0, 196.0, 2.0, false);
+        r.render_frame(&mut pm_r, &p_r_mirror, PetId::Schnauzer, 130.0, 196.0, 2.0, false);
+        let dl = pm_l.data();
+        let dr = pm_r.data();
+        let mut mismatch = 0usize;
+        let mut union = 0usize;
+        let mut lum_diff_sum = 0.0f64;
+        let mut overlap = 0usize;
+        for y in 95..225usize {
+            for x in 0..260usize {
+                let ol = (y * 260 + x) * 4;
+                let or_ = (y * 260 + (259 - x)) * 4;
+                let al = dl[ol + 3] > 180;
+                let ar = dr[or_ + 3] > 180;
+                if al || ar {
+                    union += 1;
+                    if al != ar {
+                        mismatch += 1;
+                    } else {
+                        let ll = 0.299 * dl[ol] as f64 + 0.587 * dl[ol + 1] as f64 + 0.114 * dl[ol + 2] as f64;
+                        let lr = 0.299 * dr[or_] as f64 + 0.587 * dr[or_ + 1] as f64 + 0.114 * dr[or_ + 2] as f64;
+                        lum_diff_sum += (ll - lr).abs();
+                        overlap += 1;
+                    }
+                }
+            }
+        }
+        let ratio = mismatch as f32 / union.max(1) as f32;
+        let mean_lum_diff = lum_diff_sum / overlap.max(1) as f64;
+        assert!(
+            union > 1500 && ratio < 0.08,
+            "LineArt diagonal walk silhouette mismatch too high: {mismatch}/{union} ({:.2}%)",
+            ratio * 100.0
+        );
+        assert!(
+            mean_lum_diff < 18.0,
+            "LineArt diagonal walk brightness asymmetry too high: mean_lum_diff={mean_lum_diff:.2}"
+        );
+    }
+
+    #[test]
+    fn line_art_style_belly_up_paws_opaque_all_yaws() {
+        let mut r = RigRenderer::new();
+        r.set_style(RenderStyle::LineArt);
+        let mut pm = Pixmap::new(320, 320).unwrap();
+        let profile = PetId::Schnauzer.profile();
+        let leg_names = ["FL", "FR", "BL", "BR"];
+        let yaws = [0.0f32, -30.0, 30.0, -45.0, 45.0, -90.0, 90.0, 180.0];
+        let mut failures = Vec::new();
+        for &yaw_deg in &yaws {
+            for &phase in &[0.0f32, 0.25, 0.5, 0.75] {
+                let yaw = yaw_deg * DEG;
+                let mut pose = crate::pose::sample_clip_for(PetId::Schnauzer, ClipId::BellyUp, phase, yaw);
+                pose.root.yaw += yaw;
+                let rig = solve_rig(&pose, &profile);
+                r.render_frame(&mut pm, &pose, PetId::Schnauzer, 160.0, 224.0, 1.16, false);
+                let w = pm.width() as i32;
+                let h = pm.height() as i32;
+                let data = pm.data();
+                for (li, lg) in rig.legs.iter().enumerate() {
+                    for (pt_name, pt3) in [("paw", lg.paw), ("foot", lg.foot), ("knee", lg.knee)] {
+                        let p = project(pt3);
+                        let px = (160.0 + p.x * 1.16).round() as i32;
+                        let py = (224.0 + p.y * 1.16).round() as i32;
+                        if px < 0 || px >= w || py < 0 || py >= h {
+                            failures.push(format!("BellyUp yaw={yaw_deg} ph={phase} {} {pt_name} OOB ({px},{py})", leg_names[li]));
+                            continue;
+                        }
+                        let idx = (py as usize * w as usize + px as usize) * 4;
+                        if data[idx + 3] < 240 {
+                            failures.push(format!(
+                                "BellyUp yaw={yaw_deg} ph={phase} {} {pt_name} ({px},{py}) alpha={}",
+                                leg_names[li], data[idx + 3]
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "LineArt BellyUp failures: {:?}", failures);
     }
 }

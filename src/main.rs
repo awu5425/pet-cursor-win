@@ -118,11 +118,30 @@ fn main() {
         return;
     }
 
+    if let Some(idx) = args.iter().position(|a| a == "--style-compare") {
+        let out = args
+            .get(idx + 1)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("style_compare.png"));
+        if let Err(e) = renderer::render_style_comparison(&out) {
+            eprintln!("style-compare error: {e}");
+            std::process::exit(1);
+        }
+        println!("wrote style comparison to {}", out.display());
+        return;
+    }
+
     let cli_lang = args
         .iter()
         .position(|a| a == "--lang")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| win32::i18n::Lang::from_code(s));
+
+    let cli_style = args
+        .iter()
+        .position(|a| a == "--style")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| pet::RenderStyle::from_code(s));
 
     let initial_pet = PetId::Schnauzer;
 
@@ -138,7 +157,7 @@ fn main() {
         }
     }
 
-    if let Err(e) = win32::app::run(initial_pet, cli_lang) {
+    if let Err(e) = win32::app::run(initial_pet, cli_lang, cli_style) {
         win32::cursor::restore_system_cursors();
         eprintln!("pet-cursor error: {e}");
         std::process::exit(1);

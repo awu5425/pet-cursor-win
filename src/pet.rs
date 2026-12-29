@@ -1,3 +1,33 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderStyle {
+    Soft3d,
+    LineArt,
+}
+
+impl Default for RenderStyle {
+    fn default() -> Self {
+        Self::Soft3d
+    }
+}
+
+impl RenderStyle {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Soft3d => "soft3d",
+            Self::LineArt => "lineart",
+        }
+    }
+
+    pub fn from_code(raw: &str) -> Option<Self> {
+        let lower = raw.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            "soft" | "soft3d" | "3d" | "shaded" => Some(Self::Soft3d),
+            "line" | "lineart" | "outline" | "flat" | "2d" => Some(Self::LineArt),
+            _ => None,
+        }
+    }
+}
+
 /// Built-in animal presets with exact rig proportions and colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetId {

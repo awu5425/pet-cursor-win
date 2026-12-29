@@ -35,7 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::audio::AudioEngine;
 use crate::controller::{IconRect, MouseButton, MouseEvent, PetController, ScreenBounds};
-use crate::pet::PetId;
+use crate::pet::{PetId, RenderStyle};
 use crate::pose::{sample_clip_for, ClipId, DEG};
 use crate::renderer::RigRenderer;
 use crate::win32::cursor::{restore_system_cursors, CursorManager};
@@ -80,6 +80,8 @@ const CMD_LANG_ZH: usize = 1020;
 const CMD_LANG_EN: usize = 1021;
 const CMD_LANG_JA: usize = 1022;
 const CMD_LANG_KO: usize = 1023;
+const CMD_STYLE_SOFT: usize = 1024;
+const CMD_STYLE_LINE: usize = 1025;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -290,6 +292,7 @@ struct AppState {
     lang: Lang,
     icon_scan_timer: f32,
     pet: PetId,
+    style: RenderStyle,
     scale: f32,
     debug_bones: bool,
     last_tick: Instant,
@@ -312,6 +315,7 @@ struct MenuState {
     icon_interact_enabled: bool,
     lang: Lang,
     pet: PetId,
+    style: RenderStyle,
     scale: f32,
     debug_bones: bool,
 }
@@ -378,6 +382,20 @@ fn show_tray_menu(ms: MenuState) -> usize {
             MF_STRING | if ms.pet == PetId::Schnauzer { MF_CHECKED } else { 0 },
             CMD_PET_SCHNAUZER,
             wide(&format!("{}{}", s.pet_prefix, s.pet_schnauzer)).as_ptr(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.style == RenderStyle::Soft3d { MF_CHECKED } else { 0 },
+            CMD_STYLE_SOFT,
+            wide(s.style_soft).as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if ms.style == RenderStyle::LineArt { MF_CHECKED } else { 0 },
+            CMD_STYLE_LINE,
+            wide(s.style_line).as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
@@ -478,6 +496,7 @@ impl AppState {
             icon_interact_enabled: self.icon_interact_enabled,
             lang: self.lang,
             pet: self.pet,
+            style: self.style,
             scale: self.scale,
             debug_bones: self.debug_bones,
         }
@@ -557,7 +576,7 @@ impl AppState {
         } else {
             ToyKind::Yarn
         });
-        let new_icon = create_tray_icon(pet);
+        let new_icon = create_tray_icon(pet, self.style);
         if !new_icon.is_null() {
             unsafe {
                 let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
@@ -573,6 +592,29 @@ impl AppState {
             }
             self.tray_icon = new_icon;
         }
+    }
+
+    fn set_style(&mut self, style: RenderStyle) {
+        self.style = style;
+        self.renderer.set_style(style);
+        i18n::save_style(style);
+        let new_icon = create_tray_icon(self.pet, style);
+        if !new_icon.is_null() {
+            unsafe {
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = self.tray_hwnd;
+                nid.uID = TRAY_UID;
+                nid.uFlags = NIF_ICON;
+                nid.hIcon = new_icon;
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+                if !self.tray_icon.is_null() {
+                    DestroyIcon(self.tray_icon);
+                }
+            }
+            self.tray_icon = new_icon;
+        }
+        self.tick();
     }
 
     fn handle_command(&mut self, cmd: usize) {
@@ -613,6 +655,8 @@ impl AppState {
                     self.set_pet(PetId::Schnauzer);
                     self.tick();
                 }
+                CMD_STYLE_SOFT => self.set_style(RenderStyle::Soft3d),
+                CMD_STYLE_LINE => self.set_style(RenderStyle::LineArt),
                 CMD_SIZE_SM => self.set_scale(0.85),
                 CMD_SIZE_MD => self.set_scale(1.16),
                 CMD_SIZE_LG => self.set_scale(1.45),
@@ -1110,13 +1154,14 @@ impl AppState {
     }
 }
 
-fn create_tray_icon(pet: PetId) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+fn create_tray_icon(pet: PetId, style: RenderStyle) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
     let size = 32u32;
     let mut pm = match Pixmap::new(size, size) {
         Some(p) => p,
         None => return null_mut(),
     };
     let mut renderer = RigRenderer::new();
+    renderer.set_style(style);
     let mut pose = sample_clip_for(pet, ClipId::Idle, 0.0, -25.0 * DEG);
     pose.root.yaw = -25.0 * DEG;
     pose.shadow_alpha = 0.0;
@@ -1392,8 +1437,9 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-pub fn run(initial_pet: PetId, cli_lang: Option<Lang>) -> Result<(), &'static str> {
+pub fn run(initial_pet: PetId, cli_lang: Option<Lang>, cli_style: Option<RenderStyle>) -> Result<(), &'static str> {
     let init_lang = i18n::load_or_detect_lang(cli_lang);
+    let init_style = i18n::load_style(cli_style);
     let tray_cls = wide("CatCursorTrayClass");
     let cat_cls = wide("CatCursorOverlayClass");
     let yarn_cls = wide("CatCursorYarnClass");
@@ -1520,7 +1566,7 @@ pub fn run(initial_pet: PetId, cli_lang: Option<Lang>) -> Result<(), &'static st
     unsafe {
         GetCursorPos(&mut pt);
     }
-    let tray_icon = create_tray_icon(initial_pet);
+    let tray_icon = create_tray_icon(initial_pet, init_style);
 
     unsafe {
         let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
@@ -1555,6 +1601,9 @@ pub fn run(initial_pet: PetId, cli_lang: Option<Lang>) -> Result<(), &'static st
         ToyKind::Yarn
     });
 
+    let mut init_renderer = RigRenderer::new();
+    init_renderer.set_style(init_style);
+
     STATE.with(|cell| {
         *cell.borrow_mut() = Some(AppState {
             tray_hwnd,
@@ -1564,7 +1613,7 @@ pub fn run(initial_pet: PetId, cli_lang: Option<Lang>) -> Result<(), &'static st
             yarn_surface,
             pixmap,
             yarn_pixmap,
-            renderer: RigRenderer::new(),
+            renderer: init_renderer,
             controller: init_ctrl,
             yarn: init_yarn,
             yarn_press: None,
@@ -1585,6 +1634,7 @@ pub fn run(initial_pet: PetId, cli_lang: Option<Lang>) -> Result<(), &'static st
             lang: init_lang,
             icon_scan_timer: 1.5,
             pet: initial_pet,
+            style: init_style,
             scale: 1.16,
             debug_bones: false,
             last_tick: Instant::now(),

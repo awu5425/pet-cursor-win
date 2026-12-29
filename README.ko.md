@@ -12,16 +12,17 @@ Rust로 작성된 네이티브 Windows 바탕화면 펫 커서입니다(Win32 �
 
 ## 다운로드 및 설치 (Windows)
 
-[Releases 페이지](https://github.com/awu5425/pet-cursor-win/releases)에서 `v0.3.2`를 받으실 수 있습니다:
+[Releases 페이지](https://github.com/awu5425/pet-cursor-win/releases)에서 `v0.3.3`을 받으실 수 있습니다:
 
-- **설치 버전 (권장)**: `PetCursor-Setup-v0.3.2.exe` — 관리자 권한 불필요(Zero-UAC) 사용자별 설치. 시작 메뉴 바로가기(실행 / 커서 복원 / 제거), 선택형 바탕화면 바로가기 및 자동 실행 지원. 업그레이드·제거 시 이전 프로세스(구 `cat-cursor.exe` 포함)를 안전하게 종료하고 시스템 커서를 복원합니다.
-- **포터블 ZIP**: `PetCursor-Portable-v0.3.2-win64.zip` — 압축 해제 후 즉시 실행 (`pet-cursor.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, 실행/복원 `.bat` 스크립트 포함).
+- **설치 버전 (권장)**: `PetCursor-Setup-v0.3.3.exe` — 관리자 권한 불필요(Zero-UAC) 사용자별 설치. 시작 메뉴 바로가기(실행 / 커서 복원 / 제거), 선택형 바탕화면 바로가기 및 자동 실행 지원. 업그레이드·제거 시 이전 프로세스(구 `cat-cursor.exe` 포함)를 안전하게 종료하고 시스템 커서를 복원합니다.
+- **포터블 ZIP**: `PetCursor-Portable-v0.3.3-win64.zip` — 압축 해제 후 즉시 실행 (`pet-cursor.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, 실행/복원 `.bat` 스크립트 포함).
 - **앱 내 4개 국어 전환 (중 / 영 / 일 / 한)**: 첫 실행 시 Windows UI 언어를 자동 감지합니다. 트레이 아이콘 우클릭 → **언어 / Language** 메뉴에서 언제든 전환할 수 있으며 `%APPDATA%\PetCursor\lang.txt`에 저장됩니다(`--lang zh|en|ja|ko` 옵션도 지원).
-- **트레이 원클릭 업데이트 확인**: 트레이 우클릭 → **업데이트 확인 (v0.3.2)**으로 백그라운드에서 GitHub Releases 최신 버전을 확인하고 설치 파일을 바로 다운로드·실행할 수 있습니다.
+- **트레이 원클릭 업데이트 확인**: 트레이 우클릭 → **업데이트 확인 (v0.3.3)**으로 백그라운드에서 GitHub Releases 최신 버전을 확인하고 설치 파일을 바로 다운로드·실행할 수 있습니다.
 
-## 주요 특징 (`v0.3.2`)
+## 주요 특징 (`v0.3.3`)
 
 ### 비주얼 및 완성도 개선
+- **2가지 렌더링 스타일 실시간 전환 (`v0.3.3`)**: 트레이 우클릭 메뉴에서 **부드러운 입체 (3D)**와 **깔끔한 외곽선 (2D)** 스타일을 즉시 전환하고 트레이 아이콘도 함께 갱신합니다(`%APPDATA%\PetCursor\style.txt` 자동 저장, `--style soft|line` 지원).
 - **화면 가장자리 이탈 방지 및 자연스러운 착석 (`v0.3.2`)**: 모니터별 화면 경계를 감지해 네 모서리·가장자리에서도 화면 밖으로 나가지 않습니다. 오른쪽 끝에서는 커서 왼쪽으로 대칭 이동하며, 상·하단과 코너에서는 반복 이동 없이 바로 앉기/수면으로 전환됩니다(다중 모니터 경계는 자연스럽게 통과).
 - **API 제한 없는 업데이트 확인 (`v0.3.2`)**: GitHub 웹 `HEAD /releases/latest` 302 리다이렉트로 최신 태그를 확인하여 공용 VPN/프록시 환경의 REST API 60회/시간 제한을 피하며, 기존 API 폴백도 유지합니다.
 - **4개 국어 트레이 UI (`v0.3.1`)**: 트레이 메뉴, 툴팁, 업데이트 창이 모두 **简体中文 / English / 日本語 / 한국어**를 지원합니다.
@@ -55,6 +56,7 @@ cargo test
 cargo build --release
 .\target\release\pet-cursor.exe
 .\target\release\pet-cursor.exe --lang ko
+.\target\release\pet-cursor.exe --style line
 .\target\release\pet-cursor.exe --restore
 ```
 

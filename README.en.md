@@ -12,16 +12,17 @@ A native Windows desktop pet cursor written in Rust (Win32 dual layered transpar
 
 ## Download & Install (Windows)
 
-Grab `v0.3.2` from the [Releases page](https://github.com/awu5425/pet-cursor-win/releases):
+Grab `v0.3.3` from the [Releases page](https://github.com/awu5425/pet-cursor-win/releases):
 
-- **Installer (recommended)**: `PetCursor-Setup-v0.3.2.exe` — Zero-UAC per-user Inno Setup installer with Start Menu shortcuts (Schnauzer / Restore Cursor / Uninstall), optional desktop shortcut & launch-at-startup. Safely stops previous instances (including legacy `cat-cursor.exe`) and restores the system cursor before upgrading/uninstalling.
-- **Portable ZIP**: `PetCursor-Portable-v0.3.2-win64.zip` — Extract and run; includes `pet-cursor.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, and helper `.bat` scripts.
+- **Installer (recommended)**: `PetCursor-Setup-v0.3.3.exe` — Zero-UAC per-user Inno Setup installer with Start Menu shortcuts (Schnauzer / Restore Cursor / Uninstall), optional desktop shortcut & launch-at-startup. Safely stops previous instances (including legacy `cat-cursor.exe`) and restores the system cursor before upgrading/uninstalling.
+- **Portable ZIP**: `PetCursor-Portable-v0.3.3-win64.zip` — Extract and run; includes `pet-cursor.exe`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, and helper `.bat` scripts.
 - **In-App Multi-Language Switcher (ZH / EN / JA / KO)**: Automatically matches your Windows UI language on first launch. Switch anytime from the tray right-click menu → **Language / 语言** (persisted in `%APPDATA%\PetCursor\lang.txt`, or override with `--lang zh|en|ja|ko`).
-- **One-Click Update Check**: Right-click the tray icon → **Check for Updates (v0.3.2)** to query GitHub Releases in the background and optionally download & launch the latest installer.
+- **One-Click Update Check**: Right-click the tray icon → **Check for Updates (v0.3.3)** to query GitHub Releases in the background and optionally download & launch the latest installer.
 
-## Highlights (`v0.3.2`)
+## Highlights (`v0.3.3`)
 
 ### Visuals & Polish
+- **Selectable Dual Render Styles (`v0.3.3`)**: Switch anytime from the tray menu between **Soft Shaded (3D)** and **Crisp Outline (2D)** with silver-slate gradients and live tray icon refresh; persisted in `%APPDATA%\PetCursor\style.txt` (or pass `--style soft|line`).
 - **Screen-Edge Clamping & Bounds-Aware Settling (`v0.3.2`)**: Per-monitor viewport clamping keeps the Schnauzer inside the visible screen on all four edges and corners. Mirrors cleanly to the left of the cursor on the right edge, settles calmly into `Sit`/`Sleep` on flush top/bottom/corners, and crosses open multi-monitor seams smoothly.
 - **Rate-Limit-Free Tray Update Check (`v0.3.2`)**: Resolves the latest release via GitHub web `HEAD /releases/latest` 302 redirect (immune to shared VPN/proxy 60 req/hr REST API rate limits), with `api.github.com` fallback.
 - **4-Language Tray UI (`v0.3.1`)**: Tray menu, tooltips, and update dialogs fully localized in **简体中文 / English / 日本語 / 한국어**.
@@ -56,6 +57,7 @@ cargo test
 cargo build --release
 .\target\release\pet-cursor.exe
 .\target\release\pet-cursor.exe --lang en
+.\target\release\pet-cursor.exe --style line
 .\target\release\pet-cursor.exe --restore
 ```
 

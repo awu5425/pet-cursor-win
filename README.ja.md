@@ -12,16 +12,17 @@ Rust 製のネイティブ Windows デスクトップペットカーソル（Win
 
 ## ダウンロードとインストール（Windows）
 
-[Releases ページ](https://github.com/awu5425/pet-cursor-win/releases) から `v0.3.2` をダウンロードしてください：
+[Releases ページ](https://github.com/awu5425/pet-cursor-win/releases) から `v0.3.3` をダウンロードしてください：
 
-- **インストーラー版（推奨）**：`PetCursor-Setup-v0.3.2.exe` — 管理者権限不要（Zero-UAC）のユーザー別インストール。スタートメニュー登録（起動 / カーソル復元 / アンインストール）、デスクトップアイコン・自動起動オプション付き。更新・アンインストール時は旧プロセス（旧 `cat-cursor.exe` 含む）を安全に終了し、標準カーソルを復元します。
-- **ポータブル版 ZIP**：`PetCursor-Portable-v0.3.2-win64.zip` — 展開してすぐ起動可能（`pet-cursor.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、補助 `.bat` スクリプト同梱）。
+- **インストーラー版（推奨）**：`PetCursor-Setup-v0.3.3.exe` — 管理者権限不要（Zero-UAC）のユーザー別インストール。スタートメニュー登録（起動 / カーソル復元 / アンインストール）、デスクトップアイコン・自動起動オプション付き。更新・アンインストール時は旧プロセス（旧 `cat-cursor.exe` 含む）を安全に終了し、標準カーソルを復元します。
+- **ポータブル版 ZIP**：`PetCursor-Portable-v0.3.3-win64.zip` — 展開してすぐ起動可能（`pet-cursor.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、補助 `.bat` スクリプト同梱）。
 - **アプリ内 4 言語切り替え（中 / 英 / 日 / 韓）**：初回起動時に Windows の表示言語を自動判別します。トレイアイコン右クリック → 「**言語 / Language**」からいつでも即時切り替えでき、`%APPDATA%\PetCursor\lang.txt` に保存されます（`--lang zh|en|ja|ko` でも指定可能）。
-- **トレイからワンクリック更新**：トレイアイコン右クリック → 「アップデートを確認 (v0.3.2)」で GitHub Releases の最新版をバックグラウンド確認し、インストーラーを自動ダウンロード・起動できます。
+- **トレイからワンクリック更新**：トレイアイコン右クリック → 「アップデートを確認 (v0.3.3)」で GitHub Releases の最新版をバックグラウンド確認し、インストーラーを自動ダウンロード・起動できます。
 
-## 主な特徴（`v0.3.2`）
+## 主な特徴（`v0.3.3`）
 
 ### ビジュアルと品質向上
+- **2 種類の描画スタイル切り替え（`v0.3.3`）**：トレイ右クリックから「**ソフト立体**」と「**くっきり線画**（シルバーグラデーション付き）」をリアルタイム切り替え可能（トレイアイコン連動・`%APPDATA%\PetCursor\style.txt` 保存・`--style soft|line` 対応）。
 - **画面端クランプ＆落ち着いた着座（`v0.3.2`）**：モニターごとの表示領域を検出し、四辺・四隅でも画面外に飛び出さずに収まります。右端ではカーソルの左側へ自然に反転し、上下端・四隅では無駄に動かずお座り/睡眠へ移行。マルチモニターの境界はスムーズに通過できます。
 - **レート制限を回避した更新チェック（`v0.3.2`）**：GitHub Web の `HEAD /releases/latest` 302 リダイレクトから最新タグを取得し、共有 VPN/プロキシ環境での REST API 制限（60 回/時）を回避します（API フォールバック付き）。
 - **4 言語トレイ UI（`v0.3.1`）**：右クリックメニュー、ツールチップ、更新ダイアログすべてが **简体中文 / English / 日本語 / 한국어** に対応。
@@ -55,6 +56,7 @@ cargo test
 cargo build --release
 .\target\release\pet-cursor.exe
 .\target\release\pet-cursor.exe --lang ja
+.\target\release\pet-cursor.exe --style line
 .\target\release\pet-cursor.exe --restore
 ```
 

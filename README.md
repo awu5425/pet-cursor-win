@@ -6,7 +6,7 @@
 
 > **致谢与原版官网引流**：本项目创意与基础架构受原版网页 **Cat Cursor** 启发。为尊重原作者创作，本公开版仅保留原创**雪纳瑞**形象（已移除黑猫/橘猫预设及猫叫音频）。想体验原版超可爱的黑猫 / 橘猫鼠标，请直接访问原作者 **Bitan Paul** 的官方网站 👉 **[cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)**（X: [@bitan_builds](https://x.com/bitan_builds)）。
 
-> **说明**：本公开版（`v0.3.2`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
+> **说明**：本公开版（`v0.3.3`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
 
 ## 实机动作预览
 
@@ -14,12 +14,12 @@
 
 ## 下载与安装（Windows）
 
-前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.3.2`：
+前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.3.3`：
 
-- **安装版（推荐）**：`PetCursor-Setup-v0.3.2.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程（含旧版 `cat-cursor.exe`）并安全还原系统光标。
-- **便携版**：`PetCursor-Portable-v0.3.2-win64.zip` — 解压即用，含 `pet-cursor.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 与一键启动 / 恢复 `.bat` 脚本。
+- **安装版（推荐）**：`PetCursor-Setup-v0.3.3.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程（含旧版 `cat-cursor.exe`）并安全还原系统光标。
+- **便携版**：`PetCursor-Portable-v0.3.3-win64.zip` — 解压即用，含 `pet-cursor.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 与一键启动 / 恢复 `.bat` 脚本。
 - **多语言切换（中 / 英 / 日 / 韩）**：首次启动自动检测 Windows 系统语言，也可随时通过托盘右键「**语言 / Language**」子菜单实时切换并持久化保存至 `%APPDATA%\PetCursor\lang.txt`（亦支持命令行参数 `--lang zh|en|ja|ko`）。
-- **托盘一键检查更新**：右键系统托盘图标 → 「检查更新 (Update · v0.3.2)」，后台自动检测最新 Release 并可一键下载启动安装程序。
+- **托盘一键检查更新**：右键系统托盘图标 → 「检查更新 (Update · v0.3.3)」，后台自动检测最新 Release 并可一键下载启动安装程序。
 - **本地打包安装包**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后执行 `iscc installer\pet-cursor.iss`（输出至 `dist\`）。
 
 ## 致谢原作者（Credits & Acknowledgments）
@@ -29,7 +29,8 @@
 
 ## 雪纳瑞外观与专属玩法
 
-### 外观设计与 `v0.3.2` 精修亮点
+### 外观设计与 `v0.3.3` 精修亮点
+- **双画风实时切换（`v0.3.3`）**：托盘右键新增「**画风：柔光晕染（立体）**」与「**画风：清晰勾边（手绘）**」两种渲染风格，支持实时切换与托盘图标同步刷新，自动保存至 `%APPDATA%\PetCursor\style.txt`（亦支持 `--style soft|line` 启动参数）。
 - **多屏自适应防出界与贴边自动落座（`v0.3.2`）**：新增按显示器探测的视口边界钳制，鼠标移至四边或四角时雪纳瑞始终留在视界内不穿帮；右边缘自动镜像至指针左侧，贴紧上下边/角落直接落座不反复折腾，多屏接缝自动放行不卡边。
 - **免限流更新检查（`v0.3.2`）**：托盘更新优先走 GitHub 网页 `HEAD /releases/latest` 302 重定向解析最新 tag，彻底避开共享代理 / VPN IP 的 REST API 匿名 60 次/小时限流（`HTTP 403`），并保留 API 兜底。
 - **应用内四语切换（`v0.3.1`）**：托盘菜单、悬停提示与更新弹窗均完整支持 **简体中文 / English / 日本語 / 한국어**，自动跟随系统语言并记忆选择。
@@ -39,7 +40,7 @@
 - **雪纳瑞专属紧凑防交叉步态**：采用 `DOG_WALK_STRIDE = 26.0` 与步幅限幅，斜向下、斜向上慢走时前后腿清晰分离、绝不交叉对调。
 - **桌面图标外沿精准搭爪**：校准 `IconPawStretch` 停靠间距（`30.0 * sc`），双前爪恰好搭在图标外沿。
 - **专属玩具**：**珊瑚橙紫孔洞洞球（Holey Ball）**（默认）与 **网球（Tennis Ball）**。
-- **托盘一键检查更新**：右下角托盘右键新增「检查更新 (Update · v0.3.2)」，零新增依赖，自动检测 GitHub Releases 最新版并可一键下载安装。
+- **托盘一键检查更新**：右下角托盘右键新增「检查更新 (Update · v0.3.3)」，零新增依赖，自动检测 GitHub Releases 最新版并可一键下载安装。
 - **2 倍大图演示 GIF**：README 预览图升级为 2× 放大比例的 8 动作循环动图（`--promo-2x4` 生成）。
 
 ### 玩球模式（Play Ball Mode）
@@ -84,7 +85,7 @@ cargo test
 # 编译 Release 版本（无控制台窗口，内嵌全部 11 条音效）
 cargo build --release
 
-# 启动（或双击 启动雪纳瑞鼠标.bat）
+# 启动（或双击 启动雪纳瑞鼠标.bat；加 --style line 可切换清晰勾边画风）
 .\target\release\pet-cursor.exe
 
 # 自检 WinMM 实机音频回放

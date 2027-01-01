@@ -695,6 +695,7 @@ pub struct PetController {
     icon_cooldown_until_ms: f64,
     work_area: (f32, f32, f32, f32),
     screen_bounds: Option<ScreenBounds>,
+    edge_avoid_side: f32,
     #[cfg(test)]
     forced_next_icon_trick: Option<IconTrick>,
     purr_hx: f32,
@@ -872,6 +873,7 @@ impl PetController {
             icon_cooldown_until_ms: -1e9,
             work_area: (0.0, 0.0, 1920.0, 1040.0),
             screen_bounds: None,
+            edge_avoid_side: 1.0,
             #[cfg(test)]
             forced_next_icon_trick: None,
             purr_hx: 0.0,
@@ -1050,6 +1052,68 @@ impl PetController {
         } else {
             false
         }
+    }
+
+    fn update_edge_avoid_side(&mut self) {
+        let Some(b) = self.screen_bounds else {
+            return;
+        };
+        let s = self.scale;
+        let min_x = b.left + 40.0 * s;
+        let max_x = (b.right - 40.0 * s).max(min_x);
+        if b.clamp_right && self.ptr_x > max_x - 62.0 * s {
+            self.edge_avoid_side = -1.0;
+        } else if b.clamp_left && self.ptr_x < min_x + 62.0 * s {
+            self.edge_avoid_side = 1.0;
+        } else if self.hq_x(self.ox) < self.ptr_x - 18.0 * s {
+            self.edge_avoid_side = -1.0;
+        } else if self.hq_x(self.ox) > self.ptr_x + 18.0 * s {
+            self.edge_avoid_side = 1.0;
+        }
+    }
+
+    /// Shift the follow target slightly beside the cursor when inside any clamped screen-edge
+    /// band so Pepper's tall sprite never covers the pointer (especially at the top edge & corners).
+    fn edge_safe_ground_target(&self, ptr_x: f32, ptr_y: f32) -> (f32, f32, Option<f32>) {
+        let Some(b) = self.screen_bounds else {
+            return (ptr_x, ptr_y, None);
+        };
+        let s = self.scale;
+        let min_x = b.left + 40.0 * s;
+        let max_x = (b.right - 40.0 * s).max(min_x);
+        let min_y = b.top + 66.0 * s;
+        let max_y = (b.bottom - 26.0 * s).max(min_y);
+
+        let top_w = if b.clamp_top { ss(min_y + 24.0 * s, min_y - 4.0 * s, ptr_y) } else { 0.0 };
+        let bot_w = if b.clamp_bottom { ss(max_y - 16.0 * s, max_y + 4.0 * s, ptr_y) } else { 0.0 };
+        let left_w = if b.clamp_left { ss(min_x + 20.0 * s, min_x - 4.0 * s, ptr_x) } else { 0.0 };
+        let right_w = if b.clamp_right { ss(max_x - 20.0 * s, max_x + 4.0 * s, ptr_x) } else { 0.0 };
+
+        let mut sy = ptr_y;
+        if b.clamp_top {
+            sy = sy.max(min_y + 10.0 * s * top_w);
+        }
+        if b.clamp_bottom {
+            sy = sy.min(max_y);
+        }
+
+        let edge_w = top_w.max(bot_w).max(left_w).max(right_w);
+        if edge_w <= 0.001 {
+            return (ptr_x, sy, None);
+        }
+
+        let side = if right_w > 0.05 || (b.clamp_right && ptr_x > max_x - 62.0 * s) {
+            -1.0
+        } else if left_w > 0.05 || (b.clamp_left && ptr_x < min_x + 62.0 * s) {
+            1.0
+        } else {
+            self.edge_avoid_side
+        };
+        let shift = 22.0 * s * top_w.max(bot_w).max(left_w * 0.9).max(right_w * 0.9);
+        let lo = if b.clamp_left { min_x - 18.0 * s } else { f32::NEG_INFINITY };
+        let hi = if b.clamp_right { max_x + 18.0 * s } else { f32::INFINITY };
+        let sx = (ptr_x + side * shift).clamp(lo, hi);
+        (sx, sy, if edge_w > 0.15 { Some(side) } else { None })
     }
 
     pub fn set_icon_interact_enabled(&mut self, on: bool) {
@@ -2023,8 +2087,9 @@ impl PetController {
 
     fn comfy_idle_yaw(&self) -> f32 {
         let t = wrap_angle(self.yaw);
-        let qx = self.pq(self.ptr_x);
-        let qz = self.oq(self.ptr_y);
+        let (eff_px, eff_py, pref_side) = self.edge_safe_ground_target(self.ptr_x, self.ptr_y);
+        let qx = self.pq(eff_px);
+        let qz = self.oq(eff_py);
         let is_clear = |u: f32| -> bool {
             if self.screen_bounds.is_none() {
                 return true;
@@ -2035,17 +2100,17 @@ impl PetController {
             (nx - cx).abs() <= 0.5 && (ny - cy).abs() <= 0.5
         };
 
-        // Fast path: already in canonical upper-right-of-cursor pose and unobstructed.
-        if t > -1.35 && t < -0.5 && is_clear(t) {
-            return t;
-        }
-
-        // Tier 1: canonical right-of-cursor range fits (open desktop & left edge).
-        let canonical_fits = (-20..=20).any(|d| {
-            let u = d as f32 * PI / 20.0;
-            u >= -1.35 && u <= -0.5 && is_clear(u)
-        });
-        if canonical_fits {
+        let pick_right = || -> Option<f32> {
+            if t > -1.35 && t < -0.5 && is_clear(t) {
+                return Some(t);
+            }
+            let canonical_fits = (-20..=20).any(|d| {
+                let u = d as f32 * PI / 20.0;
+                u >= -1.35 && u <= -0.5 && is_clear(u)
+            });
+            if !canonical_fits {
+                return None;
+            }
             let mut best_y = t;
             let mut best_cost = 1e9f32;
             for d in -20..=20 {
@@ -2059,29 +2124,34 @@ impl PetController {
                     best_y = u;
                 }
             }
-            return best_y;
-        }
+            Some(best_y)
+        };
 
-        // Tier 2: canonical right-of-cursor is blocked (e.g., right edge or near top/bottom).
-        // Keep current front-ish clear angle to avoid fidgeting.
-        if t > 0.45 && t < 1.65 && is_clear(t) {
-            return t;
-        }
-        let mut best_y = None;
-        let mut best_cost = 1e9f32;
-        for d in -20..=20 {
-            let u = d as f32 * PI / 20.0;
-            if !is_clear(u) {
-                continue;
+        let pick_left = || -> Option<f32> {
+            if t > 0.45 && t < 1.65 && is_clear(t) {
+                return Some(t);
             }
-            let cost = wrap_angle(u - t).abs() + 3.0 * wrap_angle(u - u.clamp(0.75, 1.35)).abs();
-            if cost < best_cost {
-                best_cost = cost;
-                best_y = Some(u);
+            let mut best_y = None;
+            let mut best_cost = 1e9f32;
+            for d in -20..=20 {
+                let u = d as f32 * PI / 20.0;
+                if !is_clear(u) {
+                    continue;
+                }
+                let cost = wrap_angle(u - t).abs() + 3.0 * wrap_angle(u - u.clamp(0.75, 1.35)).abs();
+                if cost < best_cost {
+                    best_cost = cost;
+                    best_y = Some(u);
+                }
             }
+            best_y
+        };
+
+        if pref_side.is_some_and(|s| s < 0.0) {
+            pick_left().or_else(pick_right).unwrap_or(t)
+        } else {
+            pick_right().or_else(pick_left).unwrap_or(t)
         }
-        // Tier 3: no REACH spot around cursor fits (flush top/bottom/corner) -> stay facing cursor.
-        best_y.unwrap_or(t)
     }
 
     /// Ground-plane follow + backward/sidestep avoidance.
@@ -2197,6 +2267,17 @@ impl PetController {
                 self.back_l = (self.back_l - 40.0 * t - va.max(0.0) * t).max(0.0);
                 if self.back_l == 0.0 {
                     self.dodge_side = 0.0;
+                }
+            }
+        }
+        if self.turn_to.is_none() {
+            if let Some(b) = self.screen_bounds {
+                if b.clamp_top && self.ptr_y < b.top + (66.0 + 24.0) * self.scale {
+                    let clear = (self.hq_x(self.ox) - self.ptr_x) * self.edge_avoid_side;
+                    if clear < 50.0 * self.scale && self.jq_y(self.oz) <= self.ptr_y + 84.0 * self.scale {
+                        let need = (52.0 * self.scale - clear) / self.scale;
+                        self.ox += self.edge_avoid_side * need.min(240.0 * t);
+                    }
                 }
             }
         }
@@ -2756,8 +2837,14 @@ impl PetController {
         } else {
             0.0
         };
-        let qax = self.pq(self.ptr_x);
-        let qaz = self.oq(self.ptr_y + grab_off);
+        self.update_edge_avoid_side();
+        let (eff_px, eff_py, _) = if self.grab.is_none() {
+            self.edge_safe_ground_target(self.ptr_x, self.ptr_y)
+        } else {
+            (self.ptr_x, self.ptr_y + grab_off, None)
+        };
+        let qax = self.pq(eff_px);
+        let qaz = self.oq(eff_py);
         let mut sax = mvx / self.scale;
         let mut saz = mvy / (self.scale * W_ELEV);
         let (mut rax, mut raz) = (qax, qaz);
@@ -5304,6 +5391,76 @@ mod tests {
             ctrl.clip,
             ctrl.gait
         );
+    }
+
+    #[test]
+    fn pet_never_occludes_cursor_at_top_and_screen_edges() {
+        let bounds = ScreenBounds {
+            left: 0.0,
+            top: 0.0,
+            right: 1920.0,
+            bottom: 1080.0,
+            clamp_left: true,
+            clamp_top: true,
+            clamp_right: true,
+            clamp_bottom: true,
+        };
+        let cases: [(f32, f32, f32, f32); 9] = [
+            (960.0, 140.0, 960.0, 0.0),
+            (960.0, 140.0, 960.0, 22.0),
+            (180.0, 140.0, 0.0, 0.0),
+            (1740.0, 140.0, 1919.0, 0.0),
+            (180.0, 540.0, 0.0, 540.0),
+            (1740.0, 540.0, 1919.0, 540.0),
+            (960.0, 940.0, 960.0, 1079.0),
+            (1740.0, 940.0, 1919.0, 1079.0),
+            (960.0, 540.0, 960.0, 0.0),
+        ];
+        for s in [0.85f32, 1.0f32] {
+            for &(sx, sy, tx, ty) in &cases {
+                let mut c = PetController::new(sx, sy, s);
+                c.set_pet(PetId::Schnauzer);
+                c.set_screen_bounds(bounds);
+                c.pointer_move(tx, ty, c.now_ms());
+                let mut last = c.step(0.016, false);
+                for _ in 0..220 {
+                    last = c.step(0.016, false);
+                }
+                assert!(
+                    last.x >= 40.0 * s - 0.5 && last.x <= 1920.0 - 40.0 * s + 0.5,
+                    "s={s} ({tx},{ty}) x={} escaped bounds",
+                    last.x
+                );
+                assert!(
+                    last.y >= 66.0 * s - 0.5 && last.y <= 1080.0 - 26.0 * s + 0.5,
+                    "s={s} ({tx},{ty}) y={} escaped bounds",
+                    last.y
+                );
+                let dx_abs = (last.x - tx).abs();
+                assert!(
+                    dx_abs >= 44.0 * s,
+                    "s={s} ({tx},{ty}) pet occluded cursor horizontally (dx={dx_abs:.1}, min={:.1}, x={:.1}, y={:.1}, yaw={:.2})",
+                    44.0 * s,
+                    last.x,
+                    last.y,
+                    last.yaw
+                );
+                assert!(
+                    c.turn_to.is_none(),
+                    "s={s} ({tx},{ty}) turn_to did not settle"
+                );
+                assert_eq!(
+                    c.gait,
+                    ClipId::Idle,
+                    "s={s} ({tx},{ty}) gait should be Idle"
+                );
+                assert_ne!(
+                    c.clip,
+                    ClipId::Idle,
+                    "s={s} ({tx},{ty}) should settle into Sit/Sleep"
+                );
+            }
+        }
     }
 
     #[test]

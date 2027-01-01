@@ -1,0 +1,90 @@
+{
+  "id": "orange_tabby_cat",
+  "name": "橘猫（虎斑）",
+  "species": "cat",
+  "word": "MEOW",
+  "toy": "yarn",
+  "default_style": "soft3d",
+  "rig": {
+    "head_scale": 1.0,
+    "head_pull": 0.88,
+    "skull": [18.6, 16.4, 15.2],
+    "thigh": 11.5,
+    "shin": 11.5,
+    "upper": 10.6,
+    "fore": 10.6,
+    "body_drop": 0.0,
+    "body_pelvis": [11.8, 14.6],
+    "body_mid": [11.4, 14.2],
+    "body_chest": [12.4, 14.2],
+    "body_neck": [9.4, 11.0],
+    "leg_front": [7.8, 8.8],
+    "leg_back": [[9.0, 10.8], [8.6, 10.0]],
+    "paw": 6.8,
+    "foot": [4.8, 7.6, 6.4],
+    "tail_n": 12,
+    "tail_len": 36.0,
+    "tail_r0": 3.8,
+    "tail_r1": 2.8,
+    "tail_pom_r": 0.0,
+    "outline": 3.1,
+    "ear_melt": 2.4,
+    "eye_az": 0.48,
+    "eye_el": 0.16,
+    "eye_r": 4.4,
+    "eye_w": 0.95
+  },
+  "ear": {
+    "style": "pointed_cat",
+    "scale": 1.02,
+    "spread": 1.02,
+    "inner_color": [242, 182, 174],
+    "tip_color": [182, 98, 36]
+  },
+  "muzzle": {
+    "style": "cat_short",
+    "length": 1.0,
+    "brow_prominence": 0.0,
+    "cheek_fullness": 1.10,
+    "flew_lip": false,
+    "color": [252, 240, 220],
+    "bridge_color": null,
+    "nose_color": [228, 128, 134],
+    "nose_scale": 1.0,
+    "whiskers": true
+  },
+  "tail": {
+    "style": "cat_long",
+    "tip_color": [180, 96, 36]
+  },
+  "palette": {
+    "primary": [226, 146, 64],
+    "primary_light": [246, 186, 112],
+    "primary_dark": [194, 112, 42],
+    "secondary": [252, 242, 224],
+    "accent": [168, 82, 28],
+    "sticker": [248, 247, 244],
+    "ink": [54, 34, 24],
+    "mouth": [174, 58, 72]
+  },
+  "pattern": {
+    "kind": "tabby",
+    "sock_height_front": 0.0,
+    "sock_height_back": 0.0,
+    "chest_ruff": false,
+    "belly_light": true,
+    "face_mask": "none",
+    "spots": []
+  },
+  "face": {
+    "eye_left": [78, 128, 62],
+    "eye_right": [78, 128, 62],
+    "eye_iris_glow": [182, 212, 108],
+    "cat_slit_pupil": true,
+    "eyebrows": "none",
+    "brow_color": [252, 242, 224],
+    "eyelashes": false,
+    "cheek_blush": [246, 168, 152]
+  },
+  "accessory": null
+}

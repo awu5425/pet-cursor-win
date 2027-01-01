@@ -108,14 +108,98 @@ pub fn save_style(style: RenderStyle) {
     let _ = std::fs::write(path, style.code());
 }
 
+fn scale_config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("PetCursor").join("scale.txt"))
+}
+
+pub fn load_scale() -> f32 {
+    if let Some(path) = scale_config_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(v) = text.trim().parse::<f32>() {
+                if v.is_finite() && (0.5..=2.0).contains(&v) {
+                    return v;
+                }
+            }
+        }
+    }
+    1.16
+}
+
+pub fn save_scale(scale: f32) {
+    let Some(path) = scale_config_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, format!("{scale:.2}"));
+}
+
+fn sound_config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("PetCursor").join("sound.txt"))
+}
+
+pub fn load_sound() -> bool {
+    if let Some(path) = sound_config_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            match text.trim().to_ascii_lowercase().as_str() {
+                "off" | "false" | "0" => return false,
+                "on" | "true" | "1" => return true,
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+pub fn save_sound(on: bool) {
+    let Some(path) = sound_config_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, if on { "on" } else { "off" });
+}
+
+fn cursor_config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("PetCursor").join("cursor.txt"))
+}
+
+pub fn load_grey_dot_mode() -> bool {
+    if let Some(path) = cursor_config_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            match text.trim().to_ascii_lowercase().as_str() {
+                "system" | "original" | "off" | "false" | "0" => return false,
+                "dot" | "on" | "true" | "1" => return true,
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+pub fn save_grey_dot_mode(use_dot: bool) {
+    let Some(path) = cursor_config_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, if use_dot { "dot" } else { "system" });
+}
+
 pub struct Strings {
     pub toggle_disable: &'static str,
     pub toggle_enable: &'static str,
     pub mode_dot: &'static str,
     pub mode_system: &'static str,
     pub sound_on: &'static str,
+    pub menu_toys: &'static str,
     pub toy_ball_dog: &'static str,
     pub toy_ball_cat: &'static str,
+    pub toy_snake_dog: &'static str,
+    pub toys_hide_all: &'static str,
     pub play_ball_mode: &'static str,
     pub icon_interact: &'static str,
     pub pet_prefix: &'static str,
@@ -160,8 +244,11 @@ pub const ZH: Strings = Strings {
     mode_dot: "指针模式：灰色小圆点",
     mode_system: "指针模式：保留系统原指针（仅伴随）",
     sound_on: "音效：开启",
-    toy_ball_dog: "洞洞球：显示",
-    toy_ball_cat: "毛线球：显示",
+    menu_toys: "玩具",
+    toy_ball_dog: "洞洞球",
+    toy_ball_cat: "毛线球",
+    toy_snake_dog: "拔河小蛇",
+    toys_hide_all: "一键收纳全部玩具",
     play_ball_mode: "玩球模式：原地待命接抛球 (Ctrl+Alt+B)",
     icon_interact: "桌面图标互动（转圈 / 蹦上 / 搭爪伸懒腰）",
     pet_prefix: "形象：",
@@ -204,8 +291,11 @@ pub const EN: Strings = Strings {
     mode_dot: "Cursor Mode: Grey Dot",
     mode_system: "Cursor Mode: Keep System Pointer",
     sound_on: "Sound: Enabled",
-    toy_ball_dog: "Holey Ball: Show",
-    toy_ball_cat: "Yarn Ball: Show",
+    menu_toys: "Toys",
+    toy_ball_dog: "Holey Ball",
+    toy_ball_cat: "Yarn Ball",
+    toy_snake_dog: "Tug Snake",
+    toys_hide_all: "Put Away All Toys",
     play_ball_mode: "Play Ball Mode: Fetch & Throw (Ctrl+Alt+B)",
     icon_interact: "Desktop Icon Tricks (Orbit / Hop / Stretch)",
     pet_prefix: "Pet: ",
@@ -248,8 +338,11 @@ pub const JA: Strings = Strings {
     mode_dot: "カーソル: グレーのドット",
     mode_system: "カーソル: 標準ポインターを維持（追従のみ）",
     sound_on: "サウンド: オン",
-    toy_ball_dog: "穴あきボール: 表示",
-    toy_ball_cat: "毛糸玉: 表示",
+    menu_toys: "おもちゃ",
+    toy_ball_dog: "穴あきボール",
+    toy_ball_cat: "毛糸玉",
+    toy_snake_dog: "引っ張りヘビ",
+    toys_hide_all: "おもちゃをすべて片付ける",
     play_ball_mode: "ボール遊びモード (Ctrl+Alt+B)",
     icon_interact: "デスクトップアイコンと遊ぶ（周回 / ジャンプ / 伸び）",
     pet_prefix: "ペット：",
@@ -292,8 +385,11 @@ pub const KO: Strings = Strings {
     mode_dot: "커서 모드: 회색 점",
     mode_system: "커서 모드: 기본 포인터 유지 (따라다니기)",
     sound_on: "소리: 켜짐",
-    toy_ball_dog: "구멍 공: 표시",
-    toy_ball_cat: "실타래: 표시",
+    menu_toys: "장난감",
+    toy_ball_dog: "구멍 공",
+    toy_ball_cat: "실타래",
+    toy_snake_dog: "터그 뱀",
+    toys_hide_all: "모든 장난감 치우기",
     play_ball_mode: "공놀이 모드 (Ctrl+Alt+B)",
     icon_interact: "바탕화면 아이콘 놀이 (돌기 / 점프 / 기지개)",
     pet_prefix: "펫: ",
@@ -378,6 +474,9 @@ mod tests {
             assert!(!s.mode_system.is_empty());
             assert!(!s.style_soft.is_empty());
             assert!(!s.style_line.is_empty());
+            assert!(!s.menu_toys.is_empty());
+            assert!(!s.toy_snake_dog.is_empty());
+            assert!(!s.toys_hide_all.is_empty());
             assert!(!s.menu_language.is_empty());
             assert!(!s.check_update_prefix.is_empty());
             assert!(!s.exit_restore.is_empty());

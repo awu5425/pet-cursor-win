@@ -1,6 +1,6 @@
 [package]
 name = "pet-cursor"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 description = "Native Rust Windows desktop pet cursor featuring a Salt-and-Pepper Schnauzer with parabolic fetch, mid-air catch & stamina"
@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 tiny-skia = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

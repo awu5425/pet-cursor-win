@@ -1,6 +1,11 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RenderStyle {
+    #[serde(alias = "soft", alias = "3d", alias = "shaded")]
     Soft3d,
+    #[serde(alias = "line", alias = "outline", alias = "flat", alias = "2d")]
     LineArt,
 }
 
@@ -32,6 +37,8 @@ impl RenderStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetId {
     Schnauzer,
+    CustomDog,
+    CustomCat,
 }
 
 impl PetId {
@@ -40,24 +47,29 @@ impl PetId {
     }
 
     pub const fn is_dog(self) -> bool {
-        true
+        matches!(self, PetId::Schnauzer | PetId::CustomDog)
     }
 
+    #[allow(dead_code)]
     pub const fn label(self) -> &'static str {
         match self {
             PetId::Schnauzer => "雪纳瑞（灰白）",
+            PetId::CustomDog => "定制小狗",
+            PetId::CustomCat => "定制小猫",
         }
     }
 
     pub const fn slug(self) -> &'static str {
         match self {
             PetId::Schnauzer => "schnauzer",
+            PetId::CustomDog => "custom_dog",
+            PetId::CustomCat => "custom_cat",
         }
     }
 
     pub const fn profile(self) -> PetProfile {
         match self {
-            PetId::Schnauzer => PetProfile {
+            PetId::Schnauzer | PetId::CustomDog | PetId::CustomCat => PetProfile {
                 fur: [122, 126, 134],
                 sticker: [246, 246, 243],
                 rim: [40, 40, 44],

@@ -1,0 +1,102 @@
+{
+  "id": "shiba",
+  "name": "柴犬（赤柴）",
+  "species": "dog",
+  "word": "WOOF",
+  "toy": "holey_ball",
+  "default_style": "soft3d",
+  "rig": {
+    "head_scale": 0.96,
+    "head_pull": 0.86,
+    "skull": [19.2, 16.6, 15.6],
+    "thigh": 11.2,
+    "shin": 10.8,
+    "upper": 10.4,
+    "fore": 10.4,
+    "body_drop": 0.0,
+    "body_pelvis": [12.0, 14.6],
+    "body_mid": [11.6, 14.2],
+    "body_chest": [13.2, 14.8],
+    "body_neck": [10.2, 11.8],
+    "leg_front": [8.6, 9.4],
+    "leg_back": [[9.4, 11.4], [9.0, 10.4]],
+    "paw": 7.4,
+    "foot": [5.4, 8.4, 7.0],
+    "tail_n": 10,
+    "tail_len": 28.0,
+    "tail_r0": 5.0,
+    "tail_r1": 4.4,
+    "tail_pom_r": 0.0,
+    "outline": 3.1,
+    "ear_melt": 2.3,
+    "eye_az": 0.52,
+    "eye_el": 0.22,
+    "eye_r": 3.8,
+    "eye_w": 0.95
+  },
+  "ear": {
+    "style": "upright_dog",
+    "scale": 0.96,
+    "spread": 1.08,
+    "tilt_out": 0.16,
+    "tip_roundness": 0.38,
+    "thickness": 1.12,
+    "ear_tufts": false,
+    "inner_color": [242, 198, 178],
+    "tip_color": [154, 80, 30]
+  },
+  "muzzle": {
+    "style": "dog_medium",
+    "length": 1.06,
+    "brow_prominence": 0.70,
+    "snout_width": 0.92,
+    "snout_height": 0.88,
+    "cheek_fullness": 1.22,
+    "jaw_depth": 1.02,
+    "flew_lip": true,
+    "nose_fold": false,
+    "color": [250, 243, 230],
+    "bridge_color": [202, 122, 54],
+    "nose_color": [24, 20, 20],
+    "nose_scale": 1.0,
+    "whiskers": false
+  },
+  "tail": {
+    "style": "curled_spitz",
+    "tip_color": [248, 238, 220]
+  },
+  "palette": {
+    "primary": [204, 124, 56],
+    "primary_light": [232, 162, 90],
+    "primary_dark": [164, 92, 38],
+    "secondary": [250, 243, 230],
+    "accent": [150, 82, 34],
+    "sticker": [248, 247, 244],
+    "ink": [46, 36, 30],
+    "mouth": [172, 56, 70]
+  },
+  "pattern": {
+    "kind": "urajiro",
+    "sock_height_front": 0.42,
+    "sock_height_back": 0.38,
+    "chest_ruff": true,
+    "belly_light": true,
+    "face_mask": "muzzle_cheeks",
+    "spots": []
+  },
+  "face": {
+    "eye_left": [32, 22, 18],
+    "eye_right": [32, 22, 18],
+    "eye_iris_glow": [118, 72, 36],
+    "cat_slit_pupil": false,
+    "eyebrows": "bean_dots",
+    "brow_color": [250, 243, 230],
+    "eyelashes": false,
+    "cheek_blush": null
+  },
+  "accessory": {
+    "kind": "collar",
+    "color": [208, 52, 52],
+    "bell_color": [240, 198, 74]
+  }
+}

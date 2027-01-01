@@ -503,6 +503,20 @@ enum IconPhase {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TugPhase {
+    Idle,
+    Watch,
+    Leap,
+    Hang,
+    TugStand,
+    TugSploot,
+    Shake,
+    FetchChase,
+    FetchCatch,
+    FetchReturn,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct IconActionState {
     icon: IconRect,
@@ -545,6 +559,12 @@ pub struct ControllerFrame {
     pub catch_fired: bool,
     pub pant_breath_fired: bool,
     pub scratch_tap_fired: bool,
+    pub tug_latched: bool,
+    pub tug_mouth_world: Option<(f32, f32, f32)>,
+    pub tug_bite_fired: bool,
+    pub tug_growl_fired: bool,
+    pub tug_whip_fired: bool,
+    pub tug_drop_fired: bool,
 }
 
 /// Procedural ground-plane pet controller.
@@ -638,6 +658,26 @@ pub struct PetController {
     pending_catch_sfx: bool,
     pending_pant_sfx: bool,
     pending_scratch_tap: bool,
+    tug_phase: TugPhase,
+    tug_t: f32,
+    tug_ready_t: f32,
+    tug_mode_timer: f32,
+    tug_growl_t: f32,
+    tug_whip_t: f32,
+    tug_yank_t: f32,
+    tug_next_sploot: bool,
+    post_tug_pause_t: f32,
+    post_tug_return: bool,
+    snake_enabled: bool,
+    snake_dangling: bool,
+    snake_head: (f32, f32, f32),
+    snake_pull_dir: (f32, f32),
+    snake_stretch: f32,
+    snake_yank_speed: f32,
+    pending_tug_bite: bool,
+    pending_tug_growl: bool,
+    pending_tug_whip: bool,
+    pending_tug_drop: bool,
     pant_sfx_t: f32,
     scratch_sfx_t: f32,
     ear_scratch_sfx_t: f32,
@@ -795,6 +835,26 @@ impl PetController {
             pending_catch_sfx: false,
             pending_pant_sfx: false,
             pending_scratch_tap: false,
+            tug_phase: TugPhase::Idle,
+            tug_t: 0.0,
+            tug_ready_t: 0.0,
+            tug_mode_timer: 5.0,
+            tug_growl_t: 1.4,
+            tug_whip_t: 0.0,
+            tug_yank_t: 0.0,
+            tug_next_sploot: true,
+            post_tug_pause_t: 0.0,
+            post_tug_return: false,
+            snake_enabled: true,
+            snake_dangling: false,
+            snake_head: (start_x, start_y, 0.0),
+            snake_pull_dir: (0.0, 0.0),
+            snake_stretch: 0.0,
+            snake_yank_speed: 0.0,
+            pending_tug_bite: false,
+            pending_tug_growl: false,
+            pending_tug_whip: false,
+            pending_tug_drop: false,
             pant_sfx_t: 0.0,
             scratch_sfx_t: 0.0,
             ear_scratch_sfx_t: 0.0,
@@ -1187,6 +1247,15 @@ impl PetController {
             self.pending_catch_sfx = false;
             self.pending_pant_sfx = false;
             self.pending_scratch_tap = false;
+            self.tug_phase = TugPhase::Idle;
+            self.post_tug_pause_t = 0.0;
+            self.post_tug_return = false;
+            self.snake_enabled = false;
+            self.snake_dangling = false;
+            self.pending_tug_bite = false;
+            self.pending_tug_growl = false;
+            self.pending_tug_whip = false;
+            self.pending_tug_drop = false;
             self.belly_rub = 0.0;
             self.belly_idle_s = 0.0;
             self.peekaboo_target = None;
@@ -1280,6 +1349,102 @@ impl PetController {
         }
     }
 
+    fn exit_tug_to_idle(&mut self, pause_s: f32) {
+        self.tug_phase = TugPhase::Idle;
+        self.tug_t = 0.0;
+        self.tug_yank_t = 0.0;
+        self.tug_ready_t = 0.0;
+        self.cx = self.ox;
+        self.cz = self.oz;
+        self.dash = None;
+        self.turn_to = None;
+        self.post_tug_pause_t = pause_s;
+        self.post_tug_return = true;
+        self.still_s = 0.0;
+        self.still_px = (self.ptr_x, self.ptr_y);
+        if matches!(
+            self.clip,
+            ClipId::TugWatch
+                | ClipId::TugLeap
+                | ClipId::TugStand
+                | ClipId::TugSploot
+                | ClipId::TugShake
+        ) {
+            self.switch_clip(ClipId::Idle, 0.22, 0.0);
+        }
+        self.gait = ClipId::Idle;
+        self.idle_t = 0.0;
+    }
+
+    pub fn set_snake_enabled(&mut self, on: bool) {
+        self.snake_enabled = on;
+        if !on {
+            self.snake_dangling = false;
+            self.snake_stretch = 0.0;
+            self.snake_yank_speed = 0.0;
+            if self.tug_phase != TugPhase::Idle {
+                self.exit_tug_to_idle(0.25);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_snake_state(
+        &mut self,
+        dangling: bool,
+        head_x: f32,
+        head_depth_y: f32,
+        head_y: f32,
+        pull_dx: f32,
+        pull_dz: f32,
+        stretch_px: f32,
+        yank_speed: f32,
+    ) {
+        self.snake_dangling = dangling && self.snake_enabled && self.pet.is_dog();
+        self.snake_head = (head_x, head_depth_y, head_y);
+        self.snake_pull_dir = (pull_dx, pull_dz);
+        self.snake_stretch = stretch_px;
+        self.snake_yank_speed = yank_speed;
+    }
+
+    pub fn on_snake_thrown(&mut self, head_x: f32, head_depth_y: f32, head_y: f32) {
+        if !self.pet.is_dog() || !self.snake_enabled || self.is_tug_latched() {
+            return;
+        }
+        if self.fetch_phase != FetchPhase::Idle {
+            return;
+        }
+        self.icon_action = None;
+        self.dash = None;
+        self.turn_to = None;
+        self.belly_rub = 0.0;
+        self.peekaboo_target = None;
+        self.post_tug_pause_t = 0.0;
+        self.post_tug_return = false;
+        self.snake_dangling = false;
+        self.snake_head = (head_x, head_depth_y, head_y);
+        self.tug_phase = TugPhase::FetchChase;
+        self.tug_t = 0.0;
+        self.tug_ready_t = 0.0;
+        self.tug_yank_t = 0.0;
+        self.still_s = 0.0;
+        self.switch_clip(ClipId::Idle, 0.12, 0.0);
+        self.gait = ClipId::Idle;
+        self.idle_t = 0.0;
+    }
+
+    pub fn is_tug_latched(&self) -> bool {
+        matches!(
+            self.tug_phase,
+            TugPhase::Hang
+                | TugPhase::TugStand
+                | TugPhase::TugSploot
+                | TugPhase::Shake
+                | TugPhase::FetchCatch
+                | TugPhase::FetchReturn
+        )
+    }
+
     pub fn update_ball_state(&mut self, x: f32, depth_y: f32, lift_y: f32, vx: f32, vz: f32) {
         self.ball_pos = (x, depth_y, lift_y);
         self.ball_vel = (vx, vz);
@@ -1348,8 +1513,16 @@ impl PetController {
         }
     }
 
-    /// Physical zero-teleport running helper used exclusively for Fetch Chase & Return.
-    fn step_fetch_run(&mut self, t: f32, target_x: f32, target_z: f32, max_speed: f32, stop_dist: f32) {
+    /// Physical zero-teleport running helper used for Fetch Chase/Return and Tug chase/return.
+    fn step_fetch_run(
+        &mut self,
+        t: f32,
+        target_x: f32,
+        target_z: f32,
+        max_speed: f32,
+        stop_dist: f32,
+        count_fatigue: bool,
+    ) {
         let dx = target_x - self.ox;
         let dz = target_z - self.oz;
         let dist = dx.hypot(dz);
@@ -1390,10 +1563,12 @@ impl PetController {
             self.vel_x = (self.ox - rx0) / t;
             self.vel_z = (self.oz - rz0) / t;
         }
-        let step_px = (self.vel_x * t).hypot(self.vel_z * t * W_ELEV);
-        self.fetch_trip_dist_fatigue =
-            (self.fetch_trip_dist_fatigue + step_px * FETCH_DIST_FATIGUE_PER_PX)
-                .min(FETCH_MAX_TRIP_DIST_FATIGUE);
+        if count_fatigue {
+            let step_px = (self.vel_x * t).hypot(self.vel_z * t * W_ELEV);
+            self.fetch_trip_dist_fatigue =
+                (self.fetch_trip_dist_fatigue + step_px * FETCH_DIST_FATIGUE_PER_PX)
+                    .min(FETCH_MAX_TRIP_DIST_FATIGUE);
+        }
         self.dash = None;
     }
 
@@ -1687,7 +1862,12 @@ impl PetController {
         self.ptr_seen = true;
         self.dog_rng ^= x.to_bits().wrapping_mul(0x9E37_79B9) ^ y.to_bits();
         if jumped {
-            if !(self.pet.is_dog() && (self.ball_play_mode || self.mouse_holding_ball)) {
+            if !(self.pet.is_dog()
+                && (self.ball_play_mode
+                    || self.mouse_holding_ball
+                    || self.snake_dangling
+                    || self.tug_phase != TugPhase::Idle))
+            {
                 self.start_dash();
             }
             self.shake.reset();
@@ -1721,7 +1901,7 @@ impl PetController {
                     }
                 }
             }
-            if !fired_shake && !self.ball_play_mode && !self.mouse_holding_ball && self.shake_ready && t >= self.hard_cd_until && self.clip != ClipId::SpinFall {
+            if !fired_shake && !self.ball_play_mode && !self.mouse_holding_ball && self.tug_phase == TugPhase::Idle && !self.snake_dangling && self.shake_ready && t >= self.hard_cd_until && self.clip != ClipId::SpinFall {
                 if let Some(circle_clip) = self.detect_circle_spin(t) {
                     let blocked = circle_clip == ClipId::Purr360
                         && (self.did_shake_in_burst
@@ -2483,6 +2663,10 @@ impl PetController {
                 // Driven cleanly by `self.icon_action` state machine below.
                 self.still_s = 0.0;
             }
+            ClipId::TugWatch | ClipId::TugLeap | ClipId::TugStand | ClipId::TugSploot | ClipId::TugShake => {
+                // Driven cleanly by `self.tug_phase` state machine below.
+                self.still_s = 0.0;
+            }
             ClipId::Loading => {
                 self.clip_t += t / dur;
             }
@@ -2525,6 +2709,8 @@ impl PetController {
         if self.icon_interact_enabled
             && !self.ball_play_mode
             && self.fetch_phase == FetchPhase::Idle
+            && self.tug_phase == TugPhase::Idle
+            && !self.snake_dangling
             && self.icon_action.is_none()
             && self.grab.is_none()
             && self.swat.is_none()
@@ -2606,8 +2792,286 @@ impl PetController {
             saz = 0.0;
         }
 
+        // Schnauzer hollow-snake tug-of-war state machine.
+        let mut tug_active = false;
+        let mut tug_run_target: Option<(f32, f32, f32, f32)> = None;
+        if self.pet.is_dog() && self.snake_enabled {
+            if self.tug_phase == TugPhase::Idle && self.snake_dangling && self.fetch_phase == FetchPhase::Idle {
+                self.icon_action = None;
+                self.dash = None;
+                self.belly_rub = 0.0;
+                self.peekaboo_target = None;
+                self.post_tug_pause_t = 0.0;
+                self.post_tug_return = false;
+                self.tug_phase = TugPhase::Watch;
+                self.tug_t = 0.0;
+                self.tug_ready_t = 0.0;
+                self.tug_yank_t = 0.0;
+                self.switch_clip(ClipId::TugWatch, 0.14, 0.0);
+                self.gait = ClipId::Idle;
+                self.still_s = 0.0;
+            }
+
+            if self.tug_phase != TugPhase::Idle {
+                tug_active = true;
+                self.still_s = 0.0;
+                self.dash = None;
+                self.turn_to = None;
+                self.tug_t += t;
+                let dog_x = self.hq_x(self.ox);
+                let dog_y = self.jq_y(self.oz);
+                let (shx, shdy, shy) = self.snake_head;
+                let yaw_to_head = (shx - dog_x).atan2((shdy - dog_y) / W_ELEV);
+
+                match self.tug_phase {
+                    TugPhase::Idle => {}
+                    TugPhase::Watch => {
+                        if !self.snake_dangling {
+                            self.exit_tug_to_idle(0.35);
+                        } else {
+                            let d_h = (shx - dog_x).hypot((shdy - dog_y) / W_ELEV);
+                            self.clip_t += t / ClipId::TugWatch.duration();
+                            // Approach right beneath/in front of the dangling snake head.
+                            if d_h > 68.0 * self.scale {
+                                if self.clip != ClipId::Idle {
+                                    self.switch_clip(ClipId::Idle, 0.14, 0.0);
+                                }
+                                rax = self.pq(shx);
+                                raz = self.oq(shdy);
+                                self.tug_ready_t = 0.0;
+                                tug_run_target = Some((rax, raz, 540.0, 56.0));
+                            } else {
+                                if self.clip != ClipId::TugWatch {
+                                    self.switch_clip(ClipId::TugWatch, 0.12, 0.0);
+                                }
+                                self.gait = ClipId::Idle;
+                                rax = self.ox;
+                                raz = self.oz;
+                                let qa = wrap_angle(yaw_to_head - self.yaw);
+                                self.yaw = wrap_angle(self.yaw + qa.clamp(-11.0 * t, 11.0 * t));
+                                self.target_yaw = self.yaw;
+                                if shy <= 145.0 * self.scale {
+                                    self.tug_ready_t += t;
+                                    if self.tug_ready_t >= 0.22 {
+                                        self.tug_phase = TugPhase::Leap;
+                                        self.tug_t = 0.0;
+                                        self.tug_ready_t = 0.0;
+                                        self.switch_clip(ClipId::TugLeap, 0.08, 0.0);
+                                        self.clip_t = 0.0;
+                                    }
+                                } else {
+                                    self.tug_ready_t = 0.0;
+                                }
+                            }
+                        }
+                    }
+                    TugPhase::Leap => {
+                        self.clip_t += t / ClipId::TugLeap.duration();
+                        let qa = wrap_angle(yaw_to_head - self.yaw);
+                        self.yaw = wrap_angle(self.yaw + qa.clamp(-12.0 * t, 12.0 * t));
+                        self.target_yaw = self.yaw;
+                        // Bite check around peak of the vertical/forward lunge.
+                        if self.clip_t >= 0.28 && self.clip_t <= 0.56 && self.snake_dangling {
+                            let d_h = (shx - dog_x).hypot((shdy - dog_y) / W_ELEV);
+                            let mouth_h = (52.0 + 36.0 * (PI * ((self.clip_t - 0.12) / 0.56).clamp(0.0, 1.0)).sin()) * self.scale;
+                            let d_y = (shy - mouth_h).abs();
+                            if d_h <= 88.0 * self.scale && d_y <= 78.0 * self.scale {
+                                self.pending_tug_bite = true;
+                                self.tug_yank_t = 0.0;
+                                self.tug_growl_t = 1.1;
+                                self.tug_mode_timer = 4.5 + 3.0 * self.next_dog_rand01();
+                                self.tug_next_sploot = true;
+                                if shy > 52.0 * self.scale {
+                                    self.tug_phase = TugPhase::Hang;
+                                    self.tug_t = 0.0;
+                                } else {
+                                    self.tug_phase = TugPhase::TugStand;
+                                    self.tug_t = 0.0;
+                                    self.switch_clip(ClipId::TugStand, 0.10, 0.0);
+                                    self.clip_t = 0.0;
+                                }
+                            }
+                        }
+                        if self.tug_phase == TugPhase::Leap && self.clip_t >= 1.0 {
+                            self.tug_phase = TugPhase::Watch;
+                            self.tug_t = 0.0;
+                            self.tug_ready_t = 0.0;
+                            self.switch_clip(ClipId::TugWatch, 0.14, 0.0);
+                        }
+                    }
+                    TugPhase::Hang => {
+                        if !self.snake_dangling {
+                            self.tug_phase = TugPhase::Shake;
+                            self.tug_t = 0.0;
+                            self.tug_whip_t = 0.10;
+                            self.switch_clip(ClipId::TugShake, 0.08, 0.0);
+                            self.clip_t = 0.0;
+                        } else if self.tug_t >= 0.34 {
+                            self.tug_phase = TugPhase::TugStand;
+                            self.tug_t = 0.0;
+                            self.switch_clip(ClipId::TugStand, 0.18, 0.0);
+                            self.clip_t = 0.0;
+                        }
+                    }
+                    TugPhase::TugStand | TugPhase::TugSploot => {
+                        let dur = if self.tug_phase == TugPhase::TugStand {
+                            ClipId::TugStand.duration()
+                        } else {
+                            ClipId::TugSploot.duration()
+                        };
+                        self.clip_t += t / dur;
+                        if !self.snake_dangling {
+                            // User released! Victory death-shake!
+                            self.tug_phase = TugPhase::Shake;
+                            self.tug_t = 0.0;
+                            self.tug_whip_t = 0.08;
+                            self.switch_clip(ClipId::TugShake, 0.08, 0.0);
+                            self.clip_t = 0.0;
+                        } else {
+                            if self.snake_stretch > 88.0 * self.scale {
+                                self.tug_yank_t += t;
+                            } else {
+                                self.tug_yank_t = 0.0;
+                            }
+                            if self.tug_yank_t >= 0.18 || self.snake_yank_speed > 1300.0 {
+                                // Yanked free from jaws! Immediately stay locked & ready to pounce again.
+                                self.pending_tug_drop = true;
+                                self.tug_yank_t = 0.0;
+                                self.tug_ready_t = 0.0;
+                                self.tug_phase = TugPhase::Watch;
+                                self.tug_t = 0.0;
+                                self.switch_clip(ClipId::TugWatch, 0.12, 0.0);
+                            } else {
+                                // Face pull direction calmly (sploot anchors solidly to the floor).
+                                let (pdx, pdz) = self.snake_pull_dir;
+                                let pmag = pdx.hypot(pdz);
+                                let is_sploot = self.tug_phase == TugPhase::TugSploot;
+                                if pmag > 0.25 {
+                                    let pyaw = pdx.atan2(pdz);
+                                    let qa = wrap_angle(pyaw - self.yaw);
+                                    if qa.abs() > 0.08 {
+                                        let max_turn = if is_sploot { 1.1 } else { 5.2 };
+                                        self.yaw = wrap_angle(self.yaw + qa.clamp(-max_turn * t, max_turn * t));
+                                        self.target_yaw = self.yaw;
+                                    }
+                                }
+                                let stretch_thresh = if is_sploot { 42.0 * self.scale } else { 22.0 * self.scale };
+                                if pmag > 0.30 && self.snake_stretch > stretch_thresh {
+                                    let inv = 1.0 / pmag;
+                                    let (ux, uz) = (pdx * inv, pdz * inv);
+                                    let slide = if is_sploot {
+                                        ((self.snake_stretch - stretch_thresh) * 0.45).min(12.0)
+                                    } else {
+                                        ((self.snake_stretch - stretch_thresh) * 1.15).min(90.0)
+                                    };
+                                    self.ox += ux * slide * t;
+                                    self.oz += uz * slide * t;
+                                    self.clamp_origin_in_screen();
+                                }
+                                rax = self.ox;
+                                raz = self.oz;
+
+                                // Playful growl + nasal huffing cadence.
+                                self.tug_growl_t -= t;
+                                if self.tug_growl_t <= 0.0 {
+                                    self.pending_tug_growl = true;
+                                    self.tug_growl_t = 2.0 + 1.6 * self.next_dog_rand01();
+                                }
+                                self.pant_sfx_t += t;
+                                if self.pant_sfx_t >= 0.85 {
+                                    self.pant_sfx_t = 0.0;
+                                    self.pending_pant_sfx = true;
+                                }
+
+                                // Alternate between braced stand tug and iconic frog-leg anchor sploot.
+                                self.tug_mode_timer -= t;
+                                if self.tug_mode_timer <= 0.0 {
+                                    if self.tug_phase == TugPhase::TugStand && self.tug_next_sploot {
+                                        self.tug_phase = TugPhase::TugSploot;
+                                        self.tug_next_sploot = false;
+                                        self.tug_mode_timer = 4.2 + 2.5 * self.next_dog_rand01();
+                                        self.switch_clip(ClipId::TugSploot, 0.22, 0.0);
+                                    } else {
+                                        self.tug_phase = TugPhase::TugStand;
+                                        self.tug_next_sploot = true;
+                                        self.tug_mode_timer = 4.8 + 2.8 * self.next_dog_rand01();
+                                        self.switch_clip(ClipId::TugStand, 0.22, 0.0);
+                                    }
+                                    self.clip_t = 0.0;
+                                }
+                            }
+                        }
+                    }
+                    TugPhase::Shake => {
+                        self.clip_t += t / ClipId::TugShake.duration();
+                        if self.clip_t < 0.80 {
+                            self.tug_whip_t -= t;
+                            if self.tug_whip_t <= 0.0 {
+                                self.pending_tug_whip = true;
+                                self.tug_whip_t = 0.26;
+                            }
+                        }
+                        if self.clip_t >= 1.0 {
+                            self.pending_tug_drop = true;
+                            self.exit_tug_to_idle(0.80);
+                        }
+                    }
+                    TugPhase::FetchChase => {
+                        if self.snake_dangling {
+                            self.tug_phase = TugPhase::Watch;
+                            self.tug_t = 0.0;
+                            self.tug_ready_t = 0.0;
+                            self.switch_clip(ClipId::TugWatch, 0.14, 0.0);
+                        } else {
+                            if self.clip != ClipId::Idle {
+                                self.switch_clip(ClipId::Idle, 0.12, 0.0);
+                            }
+                            rax = self.pq(shx);
+                            raz = self.oq(shdy);
+                            let d_snake = (rax - self.ox).hypot(raz - self.oz);
+                            if self.tug_t >= 0.18 && d_snake < REACH + 24.0 && shy < 72.0 * self.scale {
+                                self.pending_tug_bite = true;
+                                self.wake_hop = 0.45;
+                                self.tug_phase = TugPhase::FetchCatch;
+                                self.tug_t = 0.0;
+                            } else if self.tug_t > 20.0 {
+                                self.exit_tug_to_idle(0.35);
+                            } else {
+                                tug_run_target = Some((rax, raz, 660.0, REACH - 6.0));
+                            }
+                        }
+                    }
+                    TugPhase::FetchCatch => {
+                        let want_yaw = (qax - self.ox).atan2(qaz - self.oz);
+                        let qa = wrap_angle(want_yaw - self.yaw);
+                        self.yaw = wrap_angle(self.yaw + qa.clamp(-12.0 * t, 12.0 * t));
+                        self.target_yaw = self.yaw;
+                        rax = self.ox;
+                        raz = self.oz;
+                        self.gait = ClipId::Idle;
+                        if self.tug_t >= 0.26 {
+                            self.tug_phase = TugPhase::FetchReturn;
+                            self.tug_t = 0.0;
+                        }
+                    }
+                    TugPhase::FetchReturn => {
+                        rax = qax;
+                        raz = qaz;
+                        let d_cur = (qax - self.ox).hypot(qaz - self.oz);
+                        if d_cur < REACH + 20.0 || self.tug_t > 25.0 {
+                            self.pending_tug_drop = true;
+                            self.wake_hop = 0.25;
+                            self.exit_tug_to_idle(0.55);
+                        } else {
+                            tug_run_target = Some((rax, raz, 540.0, REACH));
+                        }
+                    }
+                }
+            }
+        }
+
         // Schnauzer ball-fetch, mid-air bite-catch, return & pant-lazy state machine.
-        if self.pet.is_dog() {
+        if self.pet.is_dog() && !tug_active {
             match self.fetch_phase {
                 FetchPhase::Idle => {
                     if self.fetch_fatigue > 0.0 && now >= self.lazy_until_ms {
@@ -2788,6 +3252,7 @@ impl PetController {
         let dog_stay_put = self.pet.is_dog()
             && !peeking_away
             && !icon_active
+            && !tug_active
             && ((self.ball_play_mode
                 && matches!(
                     self.fetch_phase,
@@ -2798,6 +3263,11 @@ impl PetController {
                 ))
                 || (self.mouse_holding_ball && self.fetch_phase == FetchPhase::Idle));
 
+        if self.fetch_phase != FetchPhase::Idle || icon_active || dog_stay_put || peeking_away {
+            self.post_tug_pause_t = 0.0;
+            self.post_tug_return = false;
+        }
+
         let calm_idle = self.clip == ClipId::Idle
             && self.grab.is_none()
             && self.swat.is_none()
@@ -2805,6 +3275,10 @@ impl PetController {
             && self.hold == 0.0
             && self.gait == ClipId::Idle
             && self.fetch_phase == FetchPhase::Idle
+            && self.tug_phase == TugPhase::Idle
+            && !self.post_tug_return
+            && self.post_tug_pause_t <= 0.0
+            && !self.snake_dangling
             && !self.mouse_holding_ball
             && !dog_stay_put
             && !peeking_away
@@ -3049,15 +3523,57 @@ impl PetController {
             self.vel_x = 0.0;
             self.vel_z = 0.0;
             self.yaw_v = 0.0;
+        } else if let Some((tx, tz, max_sp, stop_d)) = tug_run_target {
+            self.step_fetch_run(t, tx, tz, max_sp, stop_d, false);
+        } else if self.tug_phase == TugPhase::FetchCatch {
+            self.vel_x *= (-t / 0.05).exp();
+            self.vel_z *= (-t / 0.05).exp();
+            self.yaw_v *= (-t / 0.05).exp();
         } else if self.pet.is_dog() && matches!(self.fetch_phase, FetchPhase::Chase | FetchPhase::Return) {
             let (max_sp, stop_d) = if self.fetch_phase == FetchPhase::Chase {
                 (680.0, REACH - 6.0)
             } else {
                 (520.0, REACH)
             };
-            self.step_fetch_run(t, rax, raz, max_sp, stop_d);
+            self.step_fetch_run(t, rax, raz, max_sp, stop_d, true);
+        } else if self.pet.is_dog()
+            && self.tug_phase == TugPhase::Idle
+            && self.fetch_phase == FetchPhase::Idle
+            && (self.post_tug_pause_t > 0.0 || self.post_tug_return)
+        {
+            let mut paused = false;
+            if self.post_tug_pause_t > 0.0 {
+                if !tug_active && moved && j_dist > 24.0 {
+                    self.post_tug_pause_t = 0.0;
+                } else {
+                    if !tug_active {
+                        self.post_tug_pause_t = (self.post_tug_pause_t - t).max(0.0);
+                    }
+                    self.still_s = 0.0;
+                    self.vel_x = 0.0;
+                    self.vel_z = 0.0;
+                    self.yaw_v *= (-t / 0.05).exp();
+                    rax = self.ox;
+                    raz = self.oz;
+                    self.dash = None;
+                    self.turn_to = None;
+                    paused = true;
+                }
+            }
+            if !paused && self.post_tug_return {
+                let d_ret = (rax - self.ox).hypot(raz - self.oz);
+                if d_ret <= REACH + 16.0 {
+                    self.post_tug_return = false;
+                    self.vel_x *= (-t / 0.06).exp();
+                    self.vel_z *= (-t / 0.06).exp();
+                    self.yaw_v *= (-t / 0.05).exp();
+                } else {
+                    self.still_s = 0.0;
+                    self.step_fetch_run(t, rax, raz, 540.0, REACH, false);
+                }
+            }
         } else if self.clip != ClipId::SpinFall
-            && !matches!(self.clip, ClipId::Sit | ClipId::LieDown | ClipId::Sleep | ClipId::Sploot | ClipId::ScratchBeg | ClipId::BellyUp | ClipId::Pant | ClipId::EarScratch | ClipId::HeadTilt | ClipId::DogStretch | ClipId::PlayBow | ClipId::MidAirCatch)
+            && !matches!(self.clip, ClipId::Sit | ClipId::LieDown | ClipId::Sleep | ClipId::Sploot | ClipId::ScratchBeg | ClipId::BellyUp | ClipId::Pant | ClipId::EarScratch | ClipId::HeadTilt | ClipId::DogStretch | ClipId::PlayBow | ClipId::MidAirCatch | ClipId::TugWatch | ClipId::TugLeap | ClipId::TugStand | ClipId::TugSploot | ClipId::TugShake)
             && !(self.clip == ClipId::Wake && self.clip_full)
             && self.fetch_phase != FetchPhase::InterceptCatch
         {
@@ -3481,6 +3997,28 @@ impl PetController {
             None
         };
         let ball_drop = self.pending_ball_drop.take();
+        let tug_latched = self.is_tug_latched();
+        let tug_mouth_world = if tug_latched {
+            let head_yaw = pose.root.yaw;
+            let snout_fwd = pose.head.z * 0.85 + pose.chest.z * 0.15 + 22.0;
+            let lat = pose.head.x + pose.head.yaw.sin() * 14.0;
+            let wx = self.ox
+                + pose.root.x
+                + snout_fwd * head_yaw.sin()
+                + lat * head_yaw.cos();
+            let wz = self.oz
+                + pose.root.z
+                + snout_fwd * head_yaw.cos()
+                - lat * head_yaw.sin();
+            let wy = (pose.root.y + pose.head.y - 16.0).max(8.0) * self.scale;
+            Some((self.hq_x(wx), self.jq_y(wz), wy))
+        } else {
+            None
+        };
+        let tug_bite_fired = std::mem::take(&mut self.pending_tug_bite);
+        let tug_growl_fired = std::mem::take(&mut self.pending_tug_growl);
+        let tug_whip_fired = std::mem::take(&mut self.pending_tug_whip);
+        let tug_drop_fired = std::mem::take(&mut self.pending_tug_drop);
         let belly_rub_active = self.pet.is_dog() && self.clip == ClipId::BellyUp && self.belly_rub > 0.15;
         let catch_fired = std::mem::take(&mut self.pending_catch_sfx);
         let pant_breath_fired = std::mem::take(&mut self.pending_pant_sfx);
@@ -3507,6 +4045,12 @@ impl PetController {
             catch_fired,
             pant_breath_fired,
             scratch_tap_fired,
+            tug_latched,
+            tug_mouth_world,
+            tug_bite_fired,
+            tug_growl_fired,
+            tug_whip_fired,
+            tug_drop_fired,
         }
     }
 
@@ -4760,5 +5304,485 @@ mod tests {
             ctrl.clip,
             ctrl.gait
         );
+    }
+
+    #[test]
+    fn dog_snake_tease_jump_bite_tug_and_victory_shake_end_to_end() {
+        let mut ctrl = PetController::new(600.0, 500.0, 1.16);
+        ctrl.set_pet(PetId::Schnauzer);
+        let mut snake = crate::snake::SnakeToy::new(0.0, 0.0, 1600.0, 1000.0, 1.16);
+        snake.begin_grab(500.0);
+
+        // 1. Dangle snake head right above/in front of Pepper -> Watch -> Leap -> Bite Latch!
+        let mut saw_watch = false;
+        let mut saw_leap = false;
+        let mut saw_bite = false;
+        let mut mouth_hold = None;
+        for _ in 0..180 {
+            let info = snake.step(0.016, Some((565.0, 415.0, 500.0)), mouth_hold);
+            ctrl.update_snake_state(
+                true,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            if ctrl.tug_phase == TugPhase::Watch {
+                saw_watch = true;
+            }
+            if ctrl.tug_phase == TugPhase::Leap {
+                saw_leap = true;
+            }
+            if f.tug_bite_fired {
+                saw_bite = true;
+                break;
+            }
+        }
+        assert!(saw_watch, "Pepper should watch the dangling snake");
+        assert!(saw_leap, "Pepper should jump to bite the dangling snake");
+        assert!(saw_bite && ctrl.is_tug_latched(), "Pepper should latch onto the snake head");
+
+        // 2. Pull away during tug -> verify growl + stand/sploot anchor phase.
+        let mut saw_sploot = false;
+        let mut saw_growl = false;
+        for _ in 0..420 {
+            let info = snake.step(0.016, Some((420.0, 460.0, 500.0)), mouth_hold);
+            ctrl.update_snake_state(
+                true,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            if ctrl.tug_phase == TugPhase::TugSploot {
+                saw_sploot = true;
+            }
+            if f.tug_growl_fired {
+                saw_growl = true;
+            }
+        }
+        assert!(saw_sploot, "Pepper should alternate into frog-leg sploot anchor during sustained tug");
+        assert!(saw_growl, "Pepper should emit playful tug growl while tugging");
+
+        // 3. Release mouse -> Victory death-shake -> whip SFX -> clean drop to ground!
+        let mut saw_shake = false;
+        let mut saw_whip = false;
+        let mut saw_drop = false;
+        for _ in 0..160 {
+            let info = snake.step(0.016, None, mouth_hold);
+            ctrl.update_snake_state(
+                false,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            if ctrl.tug_phase == TugPhase::Shake {
+                saw_shake = true;
+            }
+            if f.tug_whip_fired {
+                saw_whip = true;
+            }
+            if f.tug_drop_fired {
+                saw_drop = true;
+                break;
+            }
+        }
+        assert!(saw_shake, "releasing snake should trigger victory death-shake");
+        assert!(saw_whip, "death-shake should trigger crisp fabric whip SFX");
+        assert!(saw_drop, "death-shake should finish by dropping the snake");
+        assert_eq!(ctrl.tug_phase, TugPhase::Idle);
+    }
+
+    #[test]
+    fn dog_never_teleports_when_snake_whipped_or_released() {
+        let mut ctrl = PetController::new(500.0, 500.0, 1.16);
+        ctrl.set_pet(PetId::Schnauzer);
+        let bounds = ScreenBounds {
+            left: 0.0,
+            top: 0.0,
+            right: 1920.0,
+            bottom: 1080.0,
+            clamp_left: true,
+            clamp_top: true,
+            clamp_right: true,
+            clamp_bottom: true,
+        };
+        ctrl.set_screen_bounds(bounds);
+        ctrl.set_snake_enabled(true);
+
+        // A. Whipping dangling snake instantaneously across screen during Watch -> zero teleport.
+        ctrl.update_snake_state(true, 560.0, 480.0, 90.0, 0.0, 0.0, 0.0, 0.0);
+        let mut prev = ctrl.step(0.016, false);
+        assert_eq!(ctrl.tug_phase, TugPhase::Watch);
+
+        let x_before_right = prev.x;
+        ctrl.update_snake_state(true, 1460.0, 480.0, 90.0, 0.0, 0.0, 0.0, 0.0);
+        for i in 0..50 {
+            let f = ctrl.step(0.016, false);
+            let step_d = (f.x - prev.x).hypot(f.y - prev.y);
+            assert!(
+                step_d <= 22.0,
+                "whip right frame {i} teleported {step_d:.2} px"
+            );
+            prev = f;
+        }
+        assert!(
+            prev.x - x_before_right > 120.0,
+            "Pepper should physically run right after whipped snake (dx={:.1})",
+            prev.x - x_before_right
+        );
+
+        let x_before_left = prev.x;
+        ctrl.update_snake_state(true, 260.0, 480.0, 90.0, 0.0, 0.0, 0.0, 0.0);
+        for i in 0..50 {
+            let f = ctrl.step(0.016, false);
+            let step_d = (f.x - prev.x).hypot(f.y - prev.y);
+            assert!(
+                step_d <= 22.0,
+                "whip left frame {i} teleported {step_d:.2} px"
+            );
+            prev = f;
+        }
+        assert!(
+            x_before_left - prev.x > 120.0,
+            "Pepper should physically run left after whipped snake (dx={:.1})",
+            x_before_left - prev.x
+        );
+
+        // B. Release during Watch while cursor is far away -> brief pause then smooth run back.
+        assert!(prev.x < 900.0, "expected Pepper at x < 900 before release test, got {}", prev.x);
+        ctrl.pointer_move(1400.0, 500.0, ctrl.now_ms());
+        ctrl.update_snake_state(false, 1400.0, 500.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let release_pos = (prev.x, prev.y);
+        let mut pause_disp = 0.0f32;
+        for i in 0..220 {
+            let f = ctrl.step(0.016, false);
+            let step_d = (f.x - prev.x).hypot(f.y - prev.y);
+            assert!(
+                step_d <= 22.0,
+                "watch release frame {i} teleported {step_d:.2} px"
+            );
+            if i < 10 {
+                pause_disp += step_d;
+            }
+            prev = f;
+        }
+        assert!(
+            pause_disp < 5.0,
+            "Pepper should pause briefly after Watch release (first 10 frames disp={pause_disp:.2} px from {release_pos:?})"
+        );
+        let dist_to_cursor_b = (prev.x - 1400.0).hypot((prev.y - 500.0) / W_ELEV);
+        assert!(
+            dist_to_cursor_b <= REACH * 1.16 + 40.0,
+            "Pepper should physically run back to cursor after Watch release (dist={dist_to_cursor_b:.1})"
+        );
+
+        // C. Bite -> release with cursor far away -> Shake drop -> brief pause -> smooth run back.
+        let mut c_ctrl = PetController::new(500.0, 500.0, 1.16);
+        c_ctrl.set_pet(PetId::Schnauzer);
+        c_ctrl.set_screen_bounds(bounds);
+        c_ctrl.set_snake_enabled(true);
+        let mut snake = crate::snake::SnakeToy::new(0.0, 0.0, 1920.0, 1080.0, 1.16);
+        snake.begin_grab(500.0);
+        let mut mouth_hold = None;
+        for _ in 0..180 {
+            let info = snake.step(0.016, Some((565.0, 415.0, 500.0)), mouth_hold);
+            c_ctrl.update_snake_state(
+                true,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = c_ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            if c_ctrl.is_tug_latched() {
+                prev = f;
+                break;
+            }
+            prev = f;
+        }
+        assert!(c_ctrl.is_tug_latched(), "setup failed: Pepper did not latch snake");
+
+        c_ctrl.pointer_move(1500.0, 500.0, c_ctrl.now_ms());
+        let mut drop_frame: Option<usize> = None;
+        let mut post_drop_pause_disp = 0.0f32;
+        for i in 0..340 {
+            let info = snake.step(0.016, None, mouth_hold);
+            c_ctrl.update_snake_state(
+                false,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = c_ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            let step_d = (f.x - prev.x).hypot(f.y - prev.y);
+            assert!(
+                step_d <= 22.0,
+                "shake release frame {i} teleported {step_d:.2} px"
+            );
+            if let Some(df) = drop_frame {
+                if i - df < 10 {
+                    post_drop_pause_disp += step_d;
+                }
+            }
+            if f.tug_drop_fired && drop_frame.is_none() {
+                drop_frame = Some(i);
+            }
+            prev = f;
+        }
+        assert!(drop_frame.is_some(), "expected Shake to finish and fire tug_drop_fired");
+        assert!(
+            post_drop_pause_disp < 5.0,
+            "Pepper should pause briefly after Shake drop (first 10 frames disp={post_drop_pause_disp:.2} px)"
+        );
+        let dist_to_cursor_c = (prev.x - 1500.0).hypot((prev.y - 500.0) / W_ELEV);
+        assert!(
+            dist_to_cursor_c <= REACH * 1.16 + 40.0,
+            "Pepper should physically run back to cursor after Shake drop (dist={dist_to_cursor_c:.1})"
+        );
+    }
+
+    #[test]
+    fn schnauzer_chases_flung_snake_and_retrieves_it_to_cursor() {
+        let scale = 0.85;
+        let bounds = ScreenBounds {
+            left: 0.0,
+            top: 0.0,
+            right: 1920.0,
+            bottom: 1080.0,
+            clamp_left: true,
+            clamp_top: true,
+            clamp_right: true,
+            clamp_bottom: true,
+        };
+        let mut ctrl = PetController::new(420.0, 500.0, scale);
+        ctrl.set_pet(PetId::Schnauzer);
+        ctrl.set_screen_bounds(bounds);
+        ctrl.set_snake_enabled(true);
+
+        let mut snake = crate::snake::SnakeToy::new(0.0, 0.0, 1920.0, 1080.0, scale);
+        snake.fling(950.0, 0.0, 380.0, 0.016);
+        let h0 = snake.head_world();
+        ctrl.on_snake_thrown(h0.0, h0.1, h0.2);
+
+        let mut saw_chase = false;
+        let mut saw_catch = false;
+        let mut saw_return = false;
+        let mut saw_bite = false;
+        let mut saw_drop = false;
+        let mut mouth_hold = None;
+        let mut prev = ctrl.step(0.016, false);
+        let mut max_step_px = 0.0f32;
+        let mut snake_head_at_drop = (0.0f32, 0.0f32);
+        let mut pepper_at_drop = (0.0f32, 0.0f32);
+
+        for _ in 0..480 {
+            let info = snake.step(0.016, None, mouth_hold);
+            ctrl.update_snake_state(
+                false,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            let step_d = (f.x - prev.x).hypot(f.y - prev.y);
+            max_step_px = max_step_px.max(step_d);
+            mouth_hold = f.tug_mouth_world;
+            match ctrl.tug_phase {
+                TugPhase::FetchChase => saw_chase = true,
+                TugPhase::FetchCatch => saw_catch = true,
+                TugPhase::FetchReturn => saw_return = true,
+                _ => {}
+            }
+            if f.tug_bite_fired {
+                saw_bite = true;
+            }
+            if f.tug_drop_fired {
+                saw_drop = true;
+                snake_head_at_drop = (info.head_x, info.head_depth_y);
+                pepper_at_drop = (f.x, f.y);
+                break;
+            }
+            prev = f;
+        }
+        assert!(saw_chase, "Pepper should sprint after the flung snake");
+        assert!(saw_catch, "Pepper should catch the flung snake");
+        assert!(saw_return, "Pepper should carry the flung snake back to the cursor");
+        assert!(saw_bite, "Pepper should fire bite SFX on catching the flung snake");
+        assert!(saw_drop, "Pepper should drop the snake back at the cursor");
+        assert!(
+            max_step_px <= 22.0,
+            "Pepper teleported during snake fetch/return (max_step_px={max_step_px:.2})"
+        );
+        let dog_d = (pepper_at_drop.0 - 420.0).hypot((pepper_at_drop.1 - 500.0) / W_ELEV);
+        let snake_d = (snake_head_at_drop.0 - 420.0).hypot((snake_head_at_drop.1 - 500.0) / W_ELEV);
+        let limit = REACH * scale + 75.0;
+        assert!(
+            dog_d <= limit,
+            "Pepper should drop snake near cursor (dog_d={dog_d:.1}, limit={limit:.1})"
+        );
+        assert!(
+            snake_d <= limit,
+            "Snake head should be returned near cursor (snake_d={snake_d:.1}, limit={limit:.1})"
+        );
+    }
+
+    #[test]
+    fn tug_sploot_is_anchored_and_suspended_bite_has_zero_jitter() {
+        let scale = 0.85;
+        let bounds = ScreenBounds {
+            left: 0.0,
+            top: 0.0,
+            right: 1920.0,
+            bottom: 1080.0,
+            clamp_left: true,
+            clamp_top: true,
+            clamp_right: true,
+            clamp_bottom: true,
+        };
+        let mut ctrl = PetController::new(560.0, 520.0, scale);
+        ctrl.set_pet(PetId::Schnauzer);
+        ctrl.set_screen_bounds(bounds);
+        ctrl.set_snake_enabled(true);
+
+        let mut snake = crate::snake::SnakeToy::new(0.0, 0.0, 1920.0, 1080.0, scale);
+        snake.begin_grab(520.0);
+        let mut mouth_hold = None;
+        let mut last_f = ctrl.step(0.016, false);
+        for _ in 0..200 {
+            let info = snake.step(0.016, Some((585.0, 445.0, 520.0)), mouth_hold);
+            ctrl.update_snake_state(
+                true,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            last_f = f;
+            if ctrl.is_tug_latched() {
+                break;
+            }
+        }
+        assert!(ctrl.is_tug_latched(), "setup failed: Pepper did not latch snake");
+
+        // 1. Suspended directly above Pepper: zero yaw-flipping, body still, steady head.
+        let mut prev_yaw = last_f.yaw;
+        let mut cum_dyaw = 0.0f32;
+        let mut settle_pos = (last_f.x, last_f.y);
+        let mut prev_head_scr: Option<(f32, f32)> = None;
+        for i in 0..120 {
+            let info = snake.step(0.016, Some((last_f.x + 4.0, last_f.y - 120.0, last_f.y)), mouth_hold);
+            ctrl.update_snake_state(
+                true,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            let head_scr = (info.head_x, info.head_depth_y - info.head_y * 0.927_183_87);
+            if i == 35 {
+                settle_pos = (f.x, f.y);
+                prev_yaw = f.yaw;
+                prev_head_scr = Some(head_scr);
+            } else if i > 35 {
+                let dyaw = wrap_angle(f.yaw - prev_yaw).abs();
+                assert!(dyaw <= 0.05, "suspended bite yaw jittered {dyaw:.4} rad on frame {i}");
+                cum_dyaw += dyaw;
+                prev_yaw = f.yaw;
+                if let Some((hx0, hy0)) = prev_head_scr {
+                    let hjump = (head_scr.0 - hx0).hypot(head_scr.1 - hy0);
+                    assert!(hjump < 10.0, "suspended snake head jumped {hjump:.2} px on frame {i}");
+                }
+                prev_head_scr = Some(head_scr);
+            }
+            last_f = f;
+        }
+        assert!(cum_dyaw < 0.35, "suspended bite accumulated excessive yaw oscillation: {cum_dyaw:.3} rad");
+        let susp_disp = (last_f.x - settle_pos.0).hypot(last_f.y - settle_pos.1);
+        assert!(susp_disp < 4.0, "suspended bite shifted Pepper's body {susp_disp:.2} px");
+
+        // 2. TugSploot anchor: advance into TugSploot, then pull sideways for 90 frames.
+        for _ in 0..500 {
+            if ctrl.tug_phase == TugPhase::TugSploot {
+                break;
+            }
+            let info = snake.step(0.016, Some((last_f.x + 110.0, last_f.y - 20.0, last_f.y)), mouth_hold);
+            ctrl.update_snake_state(
+                true,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            last_f = f;
+        }
+        assert_eq!(ctrl.tug_phase, TugPhase::TugSploot, "setup failed: did not enter TugSploot");
+
+        let (sx0, sy0, mut yaw_prev) = (last_f.x, last_f.y, last_f.yaw);
+        for i in 0..90 {
+            let info = snake.step(0.016, Some((sx0 + 200.0, sy0 - 20.0, sy0)), mouth_hold);
+            ctrl.update_snake_state(
+                true,
+                info.head_x,
+                info.head_depth_y,
+                info.head_y,
+                info.pull_dx,
+                info.pull_dz,
+                info.stretch_px,
+                0.0,
+            );
+            let f = ctrl.step(0.016, false);
+            mouth_hold = f.tug_mouth_world;
+            let dyaw = wrap_angle(f.yaw - yaw_prev).abs();
+            assert!(dyaw <= 0.03, "TugSploot yaw swung too fast ({dyaw:.4} rad) on frame {i}");
+            yaw_prev = f.yaw;
+            last_f = f;
+        }
+        let sploot_disp = (last_f.x - sx0).hypot(last_f.y - sy0);
+        assert!(sploot_disp < 22.0, "TugSploot belly shifted too far: {sploot_disp:.2} px");
     }
 }

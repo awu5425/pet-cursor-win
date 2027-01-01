@@ -1,0 +1,111 @@
+{
+  "id": "frenchie",
+  "name": "法斗（奶牛花）",
+  "species": "dog",
+  "word": "WOOF",
+  "toy": "holey_ball",
+  "default_style": "lineart",
+  "rig": {
+    "head_scale": 1.0,
+    "head_pull": 0.84,
+    "skull": [22.4, 15.8, 14.8],
+    "thigh": 10.2,
+    "shin": 9.8,
+    "upper": 9.6,
+    "fore": 9.6,
+    "body_drop": 3.2,
+    "spine_scale": 0.90,
+    "chest_width": 1.32,
+    "pelvis_width": 1.06,
+    "leg_stance": 1.24,
+    "body_pelvis": [13.2, 15.6],
+    "body_mid": [12.8, 15.4],
+    "body_chest": [14.6, 16.4],
+    "body_neck": [11.4, 12.8],
+    "leg_front": [9.2, 9.8],
+    "leg_back": [[10.0, 11.8], [9.4, 10.6]],
+    "paw": 7.8,
+    "foot": [5.6, 8.6, 7.2],
+    "tail_n": 3,
+    "tail_len": 4.5,
+    "tail_r0": 3.8,
+    "tail_r1": 3.0,
+    "tail_pom_r": 0.0,
+    "outline": 3.1,
+    "ear_melt": 2.4,
+    "eye_az": 0.58,
+    "eye_el": 0.22,
+    "eye_r": 3.8,
+    "eye_w": 0.95
+  },
+  "ear": {
+    "style": "round_bat",
+    "scale": 0.98,
+    "spread": 1.14,
+    "tilt_out": 0.14,
+    "tip_roundness": 0.95,
+    "thickness": 1.25,
+    "ear_tufts": false,
+    "inner_color": [226, 166, 168],
+    "tip_color": null
+  },
+  "muzzle": {
+    "style": "flat_snub",
+    "length": 0.25,
+    "brow_prominence": 0.82,
+    "snout_width": 1.28,
+    "snout_height": 0.92,
+    "cheek_fullness": 1.24,
+    "jaw_depth": 1.18,
+    "flew_lip": true,
+    "nose_fold": true,
+    "color": [244, 236, 224],
+    "bridge_color": null,
+    "nose_color": [24, 22, 24],
+    "nose_scale": 1.18,
+    "whiskers": false
+  },
+  "tail": {
+    "style": "nub",
+    "tip_color": null
+  },
+  "palette": {
+    "primary": [240, 232, 220],
+    "primary_light": [252, 248, 242],
+    "primary_dark": [210, 200, 186],
+    "secondary": [252, 248, 242],
+    "accent": [48, 48, 54],
+    "sticker": [248, 247, 244],
+    "ink": [40, 38, 44],
+    "mouth": [174, 58, 72]
+  },
+  "pattern": {
+    "kind": "bicolor_patches",
+    "sock_height_front": 0.0,
+    "sock_height_back": 0.0,
+    "chest_ruff": false,
+    "belly_light": true,
+    "face_mask": "none",
+    "spots": [
+      { "region": "body", "pos": [0.35, 0.55, 0.35], "radius": 0.36, "color": [48, 48, 54], "softness": 0.14 },
+      { "region": "body", "pos": [0.72, 0.35, -0.45], "radius": 0.32, "color": [48, 48, 54], "softness": 0.14 },
+      { "region": "head", "pos": [0.48, 0.28, 0.62], "radius": 0.52, "color": [48, 48, 54], "softness": 0.12 },
+      { "region": "ear_l", "pos": [0.0, 0.0, 0.0], "radius": 1.0, "color": [48, 48, 54], "softness": 0.1 }
+    ]
+  },
+  "face": {
+    "eye_left": [32, 24, 20],
+    "eye_right": [32, 24, 20],
+    "eye_iris_glow": [112, 72, 42],
+    "cat_slit_pupil": false,
+    "eyebrows": "none",
+    "brow_color": [240, 232, 220],
+    "eyelashes": false,
+    "cheek_blush": null
+  },
+  "accessory": {
+    "kind": "collar",
+    "color": [222, 82, 72],
+    "bell_color": null
+  }
+}

@@ -483,6 +483,11 @@ pub enum ClipId {
     MidAirCatch,
     IconLeap,
     IconPawStretch,
+    TugWatch,
+    TugLeap,
+    TugStand,
+    TugSploot,
+    TugShake,
 }
 
 pub const ROOT_YAW_CH: usize = 3;
@@ -518,6 +523,11 @@ impl ClipId {
             ClipId::MidAirCatch,
             ClipId::IconLeap,
             ClipId::IconPawStretch,
+            ClipId::TugWatch,
+            ClipId::TugLeap,
+            ClipId::TugStand,
+            ClipId::TugSploot,
+            ClipId::TugShake,
         ]
     }
 }
@@ -552,6 +562,11 @@ impl ClipId {
             ClipId::MidAirCatch => 0.72,
             ClipId::IconLeap => 0.72,
             ClipId::IconPawStretch => 2.80,
+            ClipId::TugWatch => 1.20,
+            ClipId::TugLeap => 0.68,
+            ClipId::TugStand => 0.95,
+            ClipId::TugSploot => 1.80,
+            ClipId::TugShake => 2.00,
         }
     }
 
@@ -573,6 +588,9 @@ impl ClipId {
                 | ClipId::EarScratch
                 | ClipId::HeadTilt
                 | ClipId::PlayBow
+                | ClipId::TugWatch
+                | ClipId::TugStand
+                | ClipId::TugSploot
         )
     }
 
@@ -1289,6 +1307,39 @@ pub fn sample_clip_for(pet: PetId, clip: ClipId, raw_t: f32, heading_yaw: f32) -
             p.tail.curl_up = 12.0 * DEG;
             p.tail.side = 48.0 * DEG * sin_t(4.0 * q);
         }
+        ClipId::TugWatch => {
+            p.ear_l.pitch += 14.0 * DEG;
+            p.ear_r.pitch += 14.0 * DEG;
+            p.tail.lift = 84.0 * DEG;
+            p.tail.curl_up = 14.0 * DEG;
+            p.tail.side = 28.0 * DEG * sin_t(2.0 * q);
+        }
+        ClipId::TugLeap => {
+            let air = (PI * clamp01((q - 0.12) / 0.56)).sin().max(0.0);
+            p.ear_l.pitch += 30.0 * DEG * air;
+            p.ear_r.pitch += 30.0 * DEG * air;
+            p.tail.lift = 86.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+        }
+        ClipId::TugStand => {
+            p.tail.lift = 88.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+            p.tail.side = 10.0 * DEG * sin_t(5.0 * q);
+        }
+        ClipId::TugSploot => {
+            p.tail.lift = 36.0 * DEG;
+            p.tail.curl_up = 10.0 * DEG;
+            p.tail.side = 14.0 * DEG * sin_t(3.0 * q);
+        }
+        ClipId::TugShake => {
+            let whip = sin_t(4.5 * q);
+            p.ear_l.pitch += 22.0 * DEG * whip.abs();
+            p.ear_r.pitch += 22.0 * DEG * whip.abs();
+            p.ear_l.splay += 36.0 * DEG * whip;
+            p.ear_r.splay -= 36.0 * DEG * whip;
+            p.tail.lift = 88.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+        }
         ClipId::MidAirCatch => {
             let air = (PI * q).sin().max(0.0).powf(0.8);
             p.ear_l.pitch += 32.0 * DEG * air;
@@ -1986,6 +2037,167 @@ pub fn sample_clip(clip: ClipId, raw_t: f32, heading_yaw: f32) -> PetPose {
             p.eyes.open = mix(1.0, 0.24, w);
             p.eyes.happy = 0.72 * w;
             p.tongue = 0.34 * bump(q, 0.50, 0.22);
+            p
+        }
+        ClipId::TugWatch => {
+            let mut p = stand_base();
+            let bob = sin_t(2.0 * q);
+            p.pelvis = TorsoPose { x: 0.0, y: 24.5 + 0.8 * bob, z: -15.5, roll: 0.0 };
+            p.chest = TorsoPose { x: 0.0, y: 28.5 + 1.0 * bob, z: 12.5, roll: 0.0 };
+            p.head = HeadPose {
+                x: 0.0,
+                y: 54.0 + 1.2 * bob,
+                z: 21.5,
+                yaw: 0.0,
+                pitch: -28.0 * DEG,
+                roll: 8.0 * DEG * sin_t(q),
+            };
+            p.leg_fl = LegPose { x: 11.5, y: 0.0, z: 17.0, curl: 0.0 };
+            p.leg_fr = LegPose { x: -11.5, y: 0.0, z: 17.0, curl: 0.0 };
+            p.leg_bl = LegPose { x: 11.5, y: 0.0, z: -16.5, curl: 0.0 };
+            p.leg_br = LegPose { x: -11.5, y: 0.0, z: -16.5, curl: 0.0 };
+            p.ear_l = EarPose { pitch: 18.0 * DEG, splay: 8.0 * DEG };
+            p.ear_r = EarPose { pitch: 18.0 * DEG, splay: 8.0 * DEG };
+            p.tail.lift = 84.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+            p.tail.side = 28.0 * DEG * sin_t(2.0 * q);
+            p.eyes.open = 1.15;
+            p.tongue = 0.0;
+            p
+        }
+        ClipId::TugLeap => {
+            let mut p = stand_base();
+            let up = ss(0.0, 0.28, q) * (1.0 - ss(0.60, 0.96, q));
+            let leap = (PI * clamp01((q - 0.12) / 0.56)).sin().max(0.0);
+            p.root.y = 36.0 * leap;
+            p.pelvis = TorsoPose { x: 0.0, y: mix(25.0, 21.0, up), z: -15.0, roll: 0.0 };
+            p.chest = TorsoPose { x: 0.0, y: mix(29.0, 44.0, up), z: mix(13.0, 6.5, up), roll: 0.0 };
+            p.head = HeadPose {
+                x: 0.0,
+                y: mix(53.0, 67.5, up),
+                z: mix(22.0, 18.5, up),
+                yaw: 0.0,
+                pitch: mix(-8.0 * DEG, -26.0 * DEG, up),
+                roll: 0.0,
+            };
+            p.leg_fl = LegPose { x: 11.5, y: mix(0.0, 32.0, up), z: mix(17.0, 24.5, up), curl: 0.50 * up };
+            p.leg_fr = LegPose { x: -11.5, y: mix(0.0, 32.0, up), z: mix(17.0, 24.5, up), curl: 0.50 * up };
+            p.leg_bl = LegPose { x: 12.0, y: 12.0 * leap, z: mix(-17.0, -14.5, up), curl: 0.28 * leap };
+            p.leg_br = LegPose { x: -12.0, y: 12.0 * leap, z: mix(-17.0, -14.5, up), curl: 0.28 * leap };
+            p.ear_l = EarPose { pitch: 22.0 * DEG * up, splay: 12.0 * DEG * up };
+            p.ear_r = EarPose { pitch: 22.0 * DEG * up, splay: 12.0 * DEG * up };
+            p.tail.lift = 86.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+            p.eyes.open = 1.15;
+            p.mouth_open = 0.50 * ss(0.14, 0.30, q) * (1.0 - ss(0.38, 0.48, q));
+            p.tongue = 0.0;
+            p.shadow_scale = 1.0 - 0.28 * leap;
+            p.shadow_alpha = 1.0 - 0.42 * leap;
+            p
+        }
+        ClipId::TugStand => {
+            let mut p = stand_base();
+            let tug = sin_t(2.0 * q);
+            let step = sin_t(4.0 * q);
+            let pull_back = 0.5 + 0.5 * cos_t(2.0 * q);
+            p.pelvis = TorsoPose {
+                x: 1.5 * tug,
+                y: 26.5 - 1.2 * pull_back,
+                z: -18.5 - 2.0 * pull_back,
+                roll: 4.0 * DEG * tug,
+            };
+            p.chest = TorsoPose {
+                x: 1.0 * tug,
+                y: 26.0 - 1.8 * pull_back,
+                z: 11.5 - 1.5 * pull_back,
+                roll: -6.0 * DEG * tug,
+            };
+            p.head = HeadPose {
+                x: 2.2 * tug,
+                y: 48.0 - 1.5 * pull_back,
+                z: 22.5,
+                yaw: 24.0 * DEG * tug,
+                pitch: -6.0 * DEG,
+                roll: 14.0 * DEG * tug,
+            };
+            // Splayed braced front legs + scrambling hind traction paws.
+            p.leg_fl = LegPose { x: 14.5, y: 2.2 * step.max(0.0), z: 20.5, curl: 0.0 };
+            p.leg_fr = LegPose { x: -14.5, y: 2.2 * (-step).max(0.0), z: 20.5, curl: 0.0 };
+            p.leg_bl = LegPose { x: 13.0, y: 2.5 * (-step).max(0.0), z: -19.5 - 2.0 * pull_back, curl: 0.0 };
+            p.leg_br = LegPose { x: -13.0, y: 2.5 * step.max(0.0), z: -19.5 - 2.0 * pull_back, curl: 0.0 };
+            p.ear_l = EarPose { pitch: 14.0 * DEG, splay: 10.0 * DEG + 8.0 * DEG * tug };
+            p.ear_r = EarPose { pitch: 14.0 * DEG, splay: 10.0 * DEG - 8.0 * DEG * tug };
+            p.tail.lift = 88.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+            p.tail.side = 10.0 * DEG * sin_t(5.0 * q);
+            p.eyes.open = 1.08;
+            p.tongue = 0.0;
+            p.mouth_open = 0.0;
+            p
+        }
+        ClipId::TugSploot => {
+            let mut p = PetPose::rest();
+            let pull = sin_t(2.0 * q);
+            let breath = 0.5 + 0.5 * sin_t(4.0 * q);
+            // Low-anchor frog-leg sploot tug: belly planted, eyes wide open & locked on human!
+            p.pelvis = TorsoPose { x: 0.0, y: 12.0 + 0.4 * breath, z: -14.5, roll: 0.0 };
+            p.chest = TorsoPose { x: 0.0, y: 12.2 + 0.6 * breath, z: 12.5, roll: 1.2 * DEG * pull };
+            p.head = HeadPose {
+                x: 0.8 * pull,
+                y: 25.0 + 0.6 * breath,
+                z: 25.5,
+                yaw: 7.0 * DEG * pull,
+                pitch: -12.0 * DEG,
+                roll: 4.5 * DEG * pull,
+            };
+            p.ear_l = EarPose { pitch: 14.0 * DEG, splay: 10.0 * DEG };
+            p.ear_r = EarPose { pitch: 14.0 * DEG, splay: 10.0 * DEG };
+            p.leg_fl = LegPose { x: 14.2, y: 0.0, z: 34.5, curl: 0.0 };
+            p.leg_fr = LegPose { x: -14.2, y: 0.0, z: 34.5, curl: 0.0 };
+            p.leg_bl = LegPose { x: 15.2, y: 0.0, z: -31.5, curl: 0.0 };
+            p.leg_br = LegPose { x: -15.2, y: 0.0, z: -31.5, curl: 0.0 };
+            p.tail.lift = 36.0 * DEG;
+            p.tail.curl_up = 10.0 * DEG;
+            p.tail.side = 14.0 * DEG * sin_t(3.0 * q);
+            p.tail.ground = 1.0;
+            p.eyes.open = 1.12;
+            p.eyes.happy = 0.0;
+            p.fx.zzz = 0.0;
+            p.tongue = 0.0;
+            p.mouth_open = 0.0;
+            p.shadow_scale = 1.24;
+            p.shadow_alpha = 0.92;
+            p
+        }
+        ClipId::TugShake => {
+            let mut p = stand_base();
+            // High-intensity ~2.25 Hz victory death-shake over first 85%, then lower head to drop.
+            let shake_env = (1.0 - ss(0.76, 0.92, q)) * ss(0.0, 0.06, q);
+            let drop_env = ss(0.78, 1.0, q);
+            let whip = (q * 4.5 * TAU).sin();
+            p.pelvis = TorsoPose { x: -1.8 * whip * shake_env, y: 26.5, z: -17.0, roll: -5.0 * DEG * whip * shake_env };
+            p.chest = TorsoPose { x: 2.2 * whip * shake_env, y: 28.0 - 4.0 * drop_env, z: 13.5, roll: 10.0 * DEG * whip * shake_env };
+            p.head = HeadPose {
+                x: 5.5 * whip * shake_env,
+                y: 51.0 - 16.0 * drop_env,
+                z: 22.0 + 4.0 * drop_env,
+                yaw: 62.0 * DEG * whip * shake_env,
+                pitch: mix(4.0 * DEG, 26.0 * DEG, drop_env),
+                roll: 30.0 * DEG * whip * shake_env,
+            };
+            p.leg_fl = LegPose { x: 14.0, y: 0.0, z: 18.0, curl: 0.0 };
+            p.leg_fr = LegPose { x: -14.0, y: 0.0, z: 18.0, curl: 0.0 };
+            p.leg_bl = LegPose { x: 13.0, y: 0.0, z: -17.5, curl: 0.0 };
+            p.leg_br = LegPose { x: -13.0, y: 0.0, z: -17.5, curl: 0.0 };
+            p.ear_l = EarPose { pitch: 18.0 * DEG * shake_env, splay: 36.0 * DEG * whip * shake_env };
+            p.ear_r = EarPose { pitch: 18.0 * DEG * shake_env, splay: -36.0 * DEG * whip * shake_env };
+            p.tail.lift = 88.0 * DEG;
+            p.tail.curl_up = 12.0 * DEG;
+            p.tail.side = 35.0 * DEG * sin_t(6.0 * q);
+            p.eyes.open = 0.75;
+            p.eyes.happy = 0.35;
+            p.tongue = 0.0;
+            p.mouth_open = 0.0;
             p
         }
     }

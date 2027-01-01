@@ -1,0 +1,100 @@
+{
+  "id": "calico_cat",
+  "name": "三花猫（招财）",
+  "species": "cat",
+  "word": "MEOW",
+  "toy": "yarn",
+  "default_style": "lineart",
+  "rig": {
+    "head_scale": 1.0,
+    "head_pull": 0.88,
+    "skull": [18.4, 16.2, 15.2],
+    "thigh": 11.4,
+    "shin": 11.4,
+    "upper": 10.6,
+    "fore": 10.6,
+    "body_drop": 0.0,
+    "body_pelvis": [11.6, 14.2],
+    "body_mid": [11.0, 13.8],
+    "body_chest": [12.2, 14.0],
+    "body_neck": [9.2, 10.8],
+    "leg_front": [7.6, 8.6],
+    "leg_back": [[8.8, 10.6], [8.4, 9.8]],
+    "paw": 6.8,
+    "foot": [4.8, 7.6, 6.4],
+    "tail_n": 12,
+    "tail_len": 35.0,
+    "tail_r0": 3.6,
+    "tail_r1": 2.7,
+    "tail_pom_r": 0.0,
+    "outline": 3.1,
+    "ear_melt": 2.4,
+    "eye_az": 0.48,
+    "eye_el": 0.16,
+    "eye_r": 4.4,
+    "eye_w": 0.95
+  },
+  "ear": {
+    "style": "pointed_cat",
+    "scale": 1.0,
+    "spread": 1.02,
+    "inner_color": [242, 182, 184],
+    "tip_color": null
+  },
+  "muzzle": {
+    "style": "cat_short",
+    "length": 1.0,
+    "brow_prominence": 0.0,
+    "cheek_fullness": 1.08,
+    "flew_lip": false,
+    "color": [250, 246, 240],
+    "bridge_color": null,
+    "nose_color": [232, 132, 144],
+    "nose_scale": 1.0,
+    "whiskers": true
+  },
+  "tail": {
+    "style": "cat_long",
+    "tip_color": [54, 50, 56]
+  },
+  "palette": {
+    "primary": [246, 242, 236],
+    "primary_light": [253, 251, 248],
+    "primary_dark": [216, 210, 200],
+    "secondary": [253, 251, 248],
+    "accent": [54, 50, 56],
+    "sticker": [252, 251, 248],
+    "ink": [44, 40, 44],
+    "mouth": [176, 60, 74]
+  },
+  "pattern": {
+    "kind": "bicolor_patches",
+    "sock_height_front": 0.0,
+    "sock_height_back": 0.0,
+    "chest_ruff": false,
+    "belly_light": true,
+    "face_mask": "none",
+    "spots": [
+      { "region": "body", "pos": [0.28, 0.58, -0.35], "radius": 0.36, "color": [222, 122, 54], "softness": 0.14 },
+      { "region": "body", "pos": [0.68, 0.52, 0.32], "radius": 0.34, "color": [54, 50, 56], "softness": 0.14 },
+      { "region": "head", "pos": [-0.46, 0.45, 0.56], "radius": 0.46, "color": [222, 122, 54], "softness": 0.12 },
+      { "region": "ear_l", "pos": [0.0, 0.0, 0.0], "radius": 1.0, "color": [54, 50, 56], "softness": 0.1 },
+      { "region": "ear_r", "pos": [0.0, 0.0, 0.0], "radius": 1.0, "color": [222, 122, 54], "softness": 0.1 }
+    ]
+  },
+  "face": {
+    "eye_left": [176, 134, 48],
+    "eye_right": [78, 146, 98],
+    "eye_iris_glow": [232, 206, 118],
+    "cat_slit_pupil": true,
+    "eyebrows": "none",
+    "brow_color": [250, 246, 240],
+    "eyelashes": false,
+    "cheek_blush": [244, 174, 180]
+  },
+  "accessory": {
+    "kind": "collar",
+    "color": [212, 52, 58],
+    "bell_color": [242, 202, 74]
+  }
+}

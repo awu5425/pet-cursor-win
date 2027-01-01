@@ -4,6 +4,8 @@
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -279,7 +281,8 @@ fn rect_contains(r: &RECT, x: f32, y: f32) -> bool {
 }
 
 /// Enumerate all desktop icon rects via documented MSAA (`IAccessible`).
-pub fn scan_raw_desktop_icons() -> Vec<DesktopIcon> {
+/// Caller thread must already be COM-initialized (`COINIT_APARTMENTTHREADED`).
+fn scan_raw_desktop_icons_com_ready() -> Vec<DesktopIcon> {
     let lv = find_desktop_listview();
     if lv.is_null() {
         return Vec::new();
@@ -287,9 +290,6 @@ pub fn scan_raw_desktop_icons() -> Vec<DesktopIcon> {
 
     let mut icons = Vec::new();
     unsafe {
-        let co_hr = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
-        let should_uninit = co_hr == 0 || co_hr == 1;
-
         let mut raw_obj: *mut c_void = null_mut();
         let hr = AccessibleObjectFromWindow(lv, OBJID_CLIENT, &IID_IACCESSIBLE, &mut raw_obj);
         if hr == 0 && !raw_obj.is_null() {
@@ -341,7 +341,18 @@ pub fn scan_raw_desktop_icons() -> Vec<DesktopIcon> {
             }
             let _ = release(raw_obj);
         }
+    }
+    icons
+}
 
+/// Enumerate all desktop icon rects via documented MSAA (`IAccessible`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn scan_raw_desktop_icons() -> Vec<DesktopIcon> {
+    let icons;
+    unsafe {
+        let co_hr = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
+        let should_uninit = co_hr == 0 || co_hr == 1;
+        icons = scan_raw_desktop_icons_com_ready();
         if should_uninit {
             CoUninitialize();
         }
@@ -349,9 +360,8 @@ pub fn scan_raw_desktop_icons() -> Vec<DesktopIcon> {
     icons
 }
 
-/// Enumerate desktop icons currently visible inside `work_area` and not occluded by open windows.
-pub fn scan_visible_desktop_icons(work_area: (f32, f32, f32, f32)) -> Vec<DesktopIcon> {
-    let raw = scan_raw_desktop_icons();
+fn scan_visible_desktop_icons_com_ready(work_area: (f32, f32, f32, f32)) -> Vec<DesktopIcon> {
+    let raw = scan_raw_desktop_icons_com_ready();
     if raw.is_empty() {
         return raw;
     }
@@ -378,6 +388,114 @@ pub fn scan_visible_desktop_icons(work_area: (f32, f32, f32, f32)) -> Vec<Deskto
             !covered_center && !covered_top && !covered_bot
         })
         .collect()
+}
+
+/// Enumerate desktop icons currently visible inside `work_area` and not occluded by open windows.
+#[allow(dead_code)]
+pub fn scan_visible_desktop_icons(work_area: (f32, f32, f32, f32)) -> Vec<DesktopIcon> {
+    let icons;
+    unsafe {
+        let co_hr = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
+        let should_uninit = co_hr == 0 || co_hr == 1;
+        icons = scan_visible_desktop_icons_com_ready(work_area);
+        if should_uninit {
+            CoUninitialize();
+        }
+    }
+    icons
+}
+
+struct ScannerState {
+    pending: Option<(f32, f32, f32, f32)>,
+    latest: Option<((f32, f32, f32, f32), Vec<DesktopIcon>)>,
+    stop: bool,
+}
+
+/// Background STA worker that runs cross-process MSAA desktop icon scans off the UI thread.
+pub struct DesktopIconScanner {
+    shared: Arc<(Mutex<ScannerState>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl DesktopIconScanner {
+    pub fn new() -> Self {
+        let shared = Arc::new((
+            Mutex::new(ScannerState {
+                pending: None,
+                latest: None,
+                stop: false,
+            }),
+            Condvar::new(),
+        ));
+        let worker_shared = Arc::clone(&shared);
+        let thread = thread::Builder::new()
+            .name("pet-icon-scan".to_string())
+            .spawn(move || unsafe {
+                let co_hr = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
+                let should_uninit = co_hr == 0 || co_hr == 1;
+                let (lock, cvar) = &*worker_shared;
+                loop {
+                    let wa = {
+                        let mut st = match lock.lock() {
+                            Ok(g) => g,
+                            Err(e) => e.into_inner(),
+                        };
+                        while st.pending.is_none() && !st.stop {
+                            st = match cvar.wait(st) {
+                                Ok(g) => g,
+                                Err(e) => e.into_inner(),
+                            };
+                        }
+                        if st.stop {
+                            break;
+                        }
+                        st.pending.take()
+                    };
+                    if let Some(work_area) = wa {
+                        let icons = scan_visible_desktop_icons_com_ready(work_area);
+                        if let Ok(mut st) = lock.lock() {
+                            if st.stop {
+                                break;
+                            }
+                            st.latest = Some((work_area, icons));
+                        }
+                    }
+                }
+                if should_uninit {
+                    CoUninitialize();
+                }
+            })
+            .ok();
+        Self { shared, thread }
+    }
+
+    /// Non-blocking scan request; safely skips if the worker currently holds the mutex.
+    pub fn request_scan(&self, work_area: (f32, f32, f32, f32)) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut st) = lock.try_lock() {
+            st.pending = Some(work_area);
+            cvar.notify_one();
+        }
+    }
+
+    /// Non-blocking poll for the most recent completed scan result.
+    pub fn take_latest(&self) -> Option<((f32, f32, f32, f32), Vec<DesktopIcon>)> {
+        let (lock, _) = &*self.shared;
+        lock.try_lock().ok()?.latest.take()
+    }
+}
+
+impl Drop for DesktopIconScanner {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut st) = lock.lock() {
+            st.stop = true;
+            cvar.notify_one();
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -435,5 +553,37 @@ mod tests {
             // Confirm at least one raw icon survives when only transparent overlays cover it.
             assert!(raw.len() > 0);
         }
+    }
+
+    #[test]
+    fn async_icon_scanner_is_nonblocking_and_delivers_results() {
+        use std::time::{Duration, Instant};
+
+        let scanner = DesktopIconScanner::new();
+        let wa = (0.0f32, 0.0f32, 2560.0f32, 1440.0f32);
+        let t0 = Instant::now();
+        scanner.request_scan(wa);
+        assert!(
+            t0.elapsed().as_millis() < 10,
+            "request_scan blocked UI thread for {:?}",
+            t0.elapsed()
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut received = None;
+        while Instant::now() < deadline {
+            if let Some(res) = scanner.take_latest() {
+                received = Some(res);
+                break;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        let (ret_wa, icons) = received.expect("background scanner did not return results in 2s");
+        assert_eq!(ret_wa, wa);
+        for ic in &icons {
+            assert!(ic.width() >= 24.0 && ic.width() <= 320.0, "bad width: {ic:?}");
+            assert!(ic.height() >= 24.0 && ic.height() <= 320.0, "bad height: {ic:?}");
+        }
+        drop(scanner);
     }
 }

@@ -34,11 +34,15 @@ pub enum SfxId {
     Bark1 = 8,
     Bark2 = 9,
     Yip1 = 10,
+    TugSnap = 11,
+    TugGrowl = 12,
+    TugWhip = 13,
 }
 
-const SFX_COUNT: usize = 11;
+const SFX_COUNT: usize = 14;
+const WAV_COUNT: usize = 11;
 
-const WAV_BYTES: [&[u8]; SFX_COUNT] = [
+const WAV_BYTES: [&[u8]; WAV_COUNT] = [
     include_bytes!("../assets/sfx/pat.wav"),
     include_bytes!("../assets/sfx/pats.wav"),
     include_bytes!("../assets/sfx/rub.wav"),
@@ -251,9 +255,7 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     pub fn new() -> Self {
-        let clips = Arc::new(std::array::from_fn(|i| {
-            parse_wav_pcm16(WAV_BYTES[i]).unwrap_or_default()
-        }));
+        let clips = Arc::new(load_sfx_clips());
         let mk_loop = |id: SfxId| LoopVoice {
             id,
             pos: 0.0,
@@ -360,6 +362,36 @@ impl AudioEngine {
                 return;
             }
             st.push_shot(OneShot { id: SfxId::Rub, pos: 0.0, rate: 1.55, gain: 0.18 });
+        }
+    }
+
+    pub fn play_tug_snap(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            if !st.enabled {
+                return;
+            }
+            let jitter = st.rand_unit() * 0.12;
+            st.push_shot(OneShot { id: SfxId::TugSnap, pos: 0.0, rate: 1.0 + jitter, gain: 0.78 });
+        }
+    }
+
+    pub fn play_tug_growl(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            if !st.enabled {
+                return;
+            }
+            let jitter = st.rand_unit() * 0.10;
+            st.push_shot(OneShot { id: SfxId::TugGrowl, pos: 0.0, rate: 1.0 + jitter, gain: 0.56 });
+        }
+    }
+
+    pub fn play_tug_whip(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            if !st.enabled {
+                return;
+            }
+            let jitter = st.rand_unit() * 0.16;
+            st.push_shot(OneShot { id: SfxId::TugWhip, pos: 0.0, rate: 1.0 + jitter, gain: 0.62 });
         }
     }
 
@@ -537,10 +569,85 @@ fn audio_thread_main(state: Arc<Mutex<MixerState>>, clips: Arc<[Vec<i16>; SFX_CO
 }
 
 /// Real WinMM smoke test: opens WAVE_MAPPER, mixes and plays `SfxId::Pat`, waits for WHDR_DONE.
+fn synth_tug_snap() -> Vec<i16> {
+    let n = (SAMPLE_RATE as f32 * 0.095) as usize;
+    let mut out = Vec::with_capacity(n);
+    let mut phase = 0.0f32;
+    let mut rng = 0x1234_5678u32;
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let u = i as f32 / n as f32;
+        let freq = 210.0 - 120.0 * u;
+        phase += std::f32::consts::TAU * freq / SAMPLE_RATE as f32;
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let noise = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        let env = (u * 28.0).min(1.0) * (-t * 36.0).exp();
+        let s = (phase.sin() * 0.72 + noise * 0.28) * env * 18_500.0;
+        out.push(s.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+    }
+    out
+}
+
+fn synth_tug_growl() -> Vec<i16> {
+    let n = (SAMPLE_RATE as f32 * 0.44) as usize;
+    let mut out = Vec::with_capacity(n);
+    let mut phase = 0.0f32;
+    let mut lp = 0.0f32;
+    let mut rng = 0xCAFE_BABEu32;
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let u = i as f32 / n as f32;
+        let env = (u / 0.14).min(1.0) * ((1.0 - u) / 0.28).min(1.0);
+        let flutter = 0.62 + 0.38 * (std::f32::consts::TAU * 26.0 * t).sin();
+        let f0 = 128.0 + 18.0 * (std::f32::consts::TAU * 2.4 * t).sin();
+        phase += std::f32::consts::TAU * f0 / SAMPLE_RATE as f32;
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let n_raw = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        lp += (n_raw - lp) * 0.09;
+        let voice = phase.sin() * 0.48 + (phase * 2.0).sin() * 0.24 + lp * 0.75;
+        let s = voice * env * flutter * 13_500.0;
+        out.push(s.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+    }
+    out
+}
+
+fn synth_tug_whip() -> Vec<i16> {
+    let n = (SAMPLE_RATE as f32 * 0.17) as usize;
+    let mut out = Vec::with_capacity(n);
+    let mut lp = 0.0f32;
+    let mut hp_prev = 0.0f32;
+    let mut rng = 0xBEEF_F00Du32;
+    for i in 0..n {
+        let u = i as f32 / n as f32;
+        let env = (std::f32::consts::PI * u).sin().max(0.0).powf(1.4);
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        let n_raw = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        lp += (n_raw - lp) * (0.20 + 0.35 * u);
+        let bp = lp - hp_prev * 0.65;
+        hp_prev = lp;
+        let s = bp * env * 19_000.0;
+        out.push(s.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+    }
+    out
+}
+
+fn load_sfx_clips() -> [Vec<i16>; SFX_COUNT] {
+    std::array::from_fn(|i| match i {
+        0..WAV_COUNT => parse_wav_pcm16(WAV_BYTES[i]).unwrap_or_default(),
+        11 => synth_tug_snap(),
+        12 => synth_tug_growl(),
+        _ => synth_tug_whip(),
+    })
+}
+
 pub fn run_winmm_smoke_test() -> Result<usize, String> {
-    let clips: [Vec<i16>; SFX_COUNT] = std::array::from_fn(|i| {
-        parse_wav_pcm16(WAV_BYTES[i]).unwrap_or_default()
-    });
+    let clips = load_sfx_clips();
     let mk_loop = |id: SfxId| LoopVoice {
         id,
         pos: 0.0,
@@ -666,11 +773,20 @@ mod tests {
             let pcm = parse_wav_pcm16(bytes).expect("valid wav");
             assert!(pcm.len() > 500, "clip {i} too short: {}", pcm.len());
         }
+        for (name, buf) in [
+            ("tug_snap", synth_tug_snap()),
+            ("tug_growl", synth_tug_growl()),
+            ("tug_whip", synth_tug_whip()),
+        ] {
+            assert!(buf.len() > 1000, "{name} too short: {}", buf.len());
+            let peak = buf.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+            assert!(peak > 2000, "{name} peak too quiet: {peak}");
+        }
     }
 
     #[test]
     fn mixer_advances_and_wraps_loop_window() {
-        let clips: [Vec<i16>; SFX_COUNT] = std::array::from_fn(|i| parse_wav_pcm16(WAV_BYTES[i]).unwrap());
+        let clips = load_sfx_clips();
         let mk_loop = |id: SfxId| LoopVoice {
             id,
             pos: 0.0,

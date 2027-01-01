@@ -1,15 +1,15 @@
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::ptr::null_mut;
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
 
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
-};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT,
-    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+    UnhookWindowsHookEx, HHOOK, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_MOUSE_LL, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
 };
 
 use crate::controller::{MouseButton, MouseEvent};
@@ -50,67 +50,61 @@ unsafe extern "system" fn low_level_mouse_proc(
             }
         }
     }
-    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    CallNextHookEx(null_mut(), code, wparam, lparam)
 }
 
-unsafe extern "system" fn low_level_keyboard_proc(
-    code: i32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    if code >= 0 && lparam != 0 {
-        let msg = wparam as u32;
-        if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-            let info = &*(lparam as *const KBDLLHOOKSTRUCT);
-            let ev = match info.vkCode {
-                v if v == VK_VOLUME_UP as u32 => Some(MouseEvent::Meow(1.0)),
-                v if v == VK_VOLUME_DOWN as u32 || v == VK_VOLUME_MUTE as u32 => {
-                    Some(MouseEvent::Meow(0.0))
-                }
-                _ => None,
-            };
-            if let Some(ev) = ev {
-                if let Ok(mut q) = queue().try_lock() {
-                    if q.len() >= 256 {
-                        q.pop_front();
-                    }
-                    q.push_back(ev);
-                }
-            }
-        }
-    }
-    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
-}
-
+/// Runs `WH_MOUSE_LL` on a dedicated lightweight message-pump thread so UI rendering
+/// or shell queries can never stall Windows pointer delivery.
 pub struct MouseHook {
-    mouse_handle: HHOOK,
-    kbd_handle: HHOOK,
+    thread_id: u32,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl MouseHook {
     pub fn install() -> Result<Self, &'static str> {
-        let (mouse_handle, kbd_handle) = unsafe {
-            let hmod = GetModuleHandleW(std::ptr::null());
-            let mh = SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), hmod, 0);
-            let kh = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), hmod, 0);
-            (mh, kh)
-        };
-        if mouse_handle.is_null() {
-            if !kbd_handle.is_null() {
-                unsafe {
-                    UnhookWindowsHookEx(kbd_handle);
-                }
-            }
-            return Err("SetWindowsHookExW(WH_MOUSE_LL) failed");
+        if let Ok(mut q) = queue().lock() {
+            q.clear();
         }
-        Ok(Self {
-            mouse_handle,
-            kbd_handle,
-        })
+        let (tx, rx) = mpsc::sync_channel::<Result<u32, &'static str>>(1);
+        let handle = thread::Builder::new()
+            .name("pet-mouse-hook".to_string())
+            .spawn(move || unsafe {
+                // Force creation of this thread's message queue before publishing thread_id.
+                let mut msg: MSG = std::mem::zeroed();
+                PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
+
+                let tid = GetCurrentThreadId();
+                let hmod = GetModuleHandleW(null_mut());
+                let mh: HHOOK = SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), hmod, 0);
+                if mh.is_null() {
+                    let _ = tx.send(Err("SetWindowsHookExW(WH_MOUSE_LL) failed"));
+                    return;
+                }
+                let _ = tx.send(Ok(tid));
+
+                while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
+                UnhookWindowsHookEx(mh);
+            })
+            .map_err(|_| "failed to spawn pet-mouse-hook thread")?;
+
+        match rx.recv() {
+            Ok(Ok(thread_id)) => Ok(Self {
+                thread_id,
+                thread: Some(handle),
+            }),
+            Ok(Err(err)) => {
+                let _ = handle.join();
+                Err(err)
+            }
+            Err(_) => {
+                let _ = handle.join();
+                Err("mouse hook thread exited unexpectedly")
+            }
+        }
     }
 
     pub fn drain(&self, out: &mut Vec<MouseEvent>) {
-        if let Ok(mut q) = queue().lock() {
+        if let Ok(mut q) = queue().try_lock() {
             out.extend(q.drain(..));
         }
     }
@@ -118,13 +112,33 @@ impl MouseHook {
 
 impl Drop for MouseHook {
     fn drop(&mut self) {
-        unsafe {
-            if !self.mouse_handle.is_null() {
-                UnhookWindowsHookEx(self.mouse_handle);
-            }
-            if !self.kbd_handle.is_null() {
-                UnhookWindowsHookEx(self.kbd_handle);
+        if self.thread_id != 0 {
+            unsafe {
+                PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
             }
         }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn dedicated_mouse_hook_thread_installs_and_drops_cleanly() {
+        let hook = MouseHook::install().expect("install WH_MOUSE_LL on dedicated thread");
+        let mut buf = Vec::new();
+        hook.drain(&mut buf);
+        let t0 = Instant::now();
+        drop(hook);
+        assert!(
+            t0.elapsed().as_millis() < 500,
+            "MouseHook::drop took too long: {:?}",
+            t0.elapsed()
+        );
     }
 }

@@ -9,20 +9,21 @@ use tiny_skia::{
 
 use crate::pet::{PetId, PetProfile, RenderStyle};
 use crate::pose::{clamp01, mix, ss, ClipId, PetPose, Vec3, DEG};
+use crate::spec::{EarStyle, MuzzleStyle, PatternKind, PetSpec, TailStyle};
 
-const SE: f32 = 0.374_606_6; // sin(22°)
-const CE: f32 = 0.927_183_87; // cos(22°)
+pub(crate) const SE: f32 = 0.374_606_6; // sin(22°)
+pub(crate) const CE: f32 = 0.927_183_87; // cos(22°)
 
 const MAX_ELLIPSOIDS: usize = 160;
 const N_DIR: usize = 48;
 const SDF_PAD: f32 = 7.0;
 const SDF_FAR: f32 = 30.0;
 
-const PART_BODY: usize = 0;
-const PART_TAIL: usize = 5;
-const PART_SKULL: usize = 6;
-const PART_EAR_L: usize = 7;
-const PART_EAR_R: usize = 8;
+pub(crate) const PART_BODY: usize = 0;
+pub(crate) const PART_TAIL: usize = 5;
+pub(crate) const PART_SKULL: usize = 6;
+pub(crate) const PART_EAR_L: usize = 7;
+pub(crate) const PART_EAR_R: usize = 8;
 
 const SH_LX: f32 = 0.34;
 const SH_LZ: f32 = 0.13;
@@ -39,17 +40,17 @@ const INV_SQRT2: f32 = 1.0 / SQRT_2;
 // 3D math helpers
 // ---------------------------------------------------------------------------
 #[inline]
-fn v_add(a: Vec3, b: Vec3, s: f32) -> Vec3 {
+pub(crate) fn v_add(a: Vec3, b: Vec3, s: f32) -> Vec3 {
     Vec3::new(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s)
 }
 
 #[inline]
-fn v_sub(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn v_sub(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 
 #[inline]
-fn v_dot(a: Vec3, b: Vec3) -> f32 {
+pub(crate) fn v_dot(a: Vec3, b: Vec3) -> f32 {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
 
@@ -59,7 +60,7 @@ fn v_len(a: Vec3) -> f32 {
 }
 
 #[inline]
-fn v_nrm(a: Vec3, fallback: Vec3) -> Vec3 {
+pub(crate) fn v_nrm(a: Vec3, fallback: Vec3) -> Vec3 {
     let l = v_len(a);
     if l > 1e-6 {
         Vec3::new(a.x / l, a.y / l, a.z / l)
@@ -69,12 +70,12 @@ fn v_nrm(a: Vec3, fallback: Vec3) -> Vec3 {
 }
 
 #[inline]
-fn v_lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+pub(crate) fn v_lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     Vec3::new(mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t))
 }
 
 #[inline]
-fn v_cross(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn v_cross(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(
         a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
@@ -108,14 +109,14 @@ fn v_rot(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
 }
 
 #[derive(Clone, Copy)]
-struct Pt2d {
-    x: f32,
-    y: f32,
-    depth: f32,
+pub(crate) struct Pt2d {
+    pub x: f32,
+    pub y: f32,
+    pub depth: f32,
 }
 
 #[inline]
-fn project(v: Vec3) -> Pt2d {
+pub(crate) fn project(v: Vec3) -> Pt2d {
     Pt2d {
         x: v.x,
         y: v.z * SE - v.y * CE,
@@ -124,7 +125,7 @@ fn project(v: Vec3) -> Pt2d {
 }
 
 #[derive(Clone, Copy)]
-struct RootFrame {
+pub(crate) struct RootFrame {
     tx: f32,
     ty: f32,
     tz: f32,
@@ -174,7 +175,7 @@ impl RootFrame {
     }
 
     #[inline]
-    fn dir(&self, v: Vec3) -> Vec3 {
+    pub(crate) fn dir(&self, v: Vec3) -> Vec3 {
         self.rot_raw(v.x, v.y, v.z)
     }
 
@@ -223,15 +224,18 @@ fn solve_ik(hip: Vec3, target: Vec3, mut l1: f32, mut l2: f32, pole: Vec3) -> (V
 }
 
 #[derive(Clone, Copy)]
-struct SolvedLeg {
-    hip: Vec3,
-    knee: Vec3,
-    paw: Vec3,
-    foot: Vec3,
-    toe: Vec3,
-    dir: Vec3,
-    side: f32,
-    front: bool,
+pub(crate) struct SolvedLeg {
+    pub hip: Vec3,
+    pub knee: Vec3,
+    pub paw: Vec3,
+    pub foot: Vec3,
+    #[allow(dead_code)]
+    pub toe: Vec3,
+    #[allow(dead_code)]
+    pub dir: Vec3,
+    #[allow(dead_code)]
+    pub side: f32,
+    pub front: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -282,36 +286,39 @@ fn ear_slice(side: f32, pitch: f32, splay: f32, y: f32) -> EarSlice {
     }
 }
 
-struct SolvedRig {
-    frame: RootFrame,
-    pelvis: Vec3,
-    chest: Vec3,
-    spine: Vec3,
-    mid: Vec3,
-    neck_ctl: Vec3,
-    neck: Vec3,
-    head: Vec3,
-    head_x: Vec3,
-    head_y: Vec3,
-    head_z: Vec3,
-    back: Vec3,
-    up: f32,
-    sl: f32,
-    ear_l_base: Vec3,
-    ear_l_tip: Vec3,
-    ear_r_base: Vec3,
-    ear_r_tip: Vec3,
-    legs: [SolvedLeg; 4],
-    tail: Vec<Vec3>,
-    chest_at: usize,
-    tail_n: usize,
-    tail_r0: f32,
-    tail_r1: f32,
+pub(crate) struct SolvedRig {
+    pub frame: RootFrame,
+    pub pelvis: Vec3,
+    pub chest: Vec3,
+    #[allow(dead_code)]
+    pub spine: Vec3,
+    #[allow(dead_code)]
+    pub mid: Vec3,
+    #[allow(dead_code)]
+    pub neck_ctl: Vec3,
+    pub neck: Vec3,
+    pub head: Vec3,
+    pub head_x: Vec3,
+    pub head_y: Vec3,
+    pub head_z: Vec3,
+    pub back: Vec3,
+    pub up: f32,
+    pub sl: f32,
+    pub ear_l_base: Vec3,
+    pub ear_l_tip: Vec3,
+    pub ear_r_base: Vec3,
+    pub ear_r_tip: Vec3,
+    pub legs: [SolvedLeg; 4],
+    pub tail: Vec<Vec3>,
+    pub chest_at: usize,
+    pub tail_n: usize,
+    pub tail_r0: f32,
+    pub tail_r1: f32,
 }
 
 impl SolvedRig {
     #[inline]
-    fn hp(&self, x: f32, y: f32, z: f32) -> Vec3 {
+    pub(crate) fn hp(&self, x: f32, y: f32, z: f32) -> Vec3 {
         Vec3::new(
             self.head.x + self.head_x.x * x + self.head_y.x * y + self.head_z.x * z,
             self.head.y + self.head_x.y * x + self.head_y.y * y + self.head_z.y * z,
@@ -320,12 +327,16 @@ impl SolvedRig {
     }
 
     #[inline]
-    fn tr(&self, idx: f32) -> f32 {
+    pub(crate) fn tr(&self, idx: f32) -> f32 {
         mix(self.tail_r0, self.tail_r1, (idx / self.tail_n as f32).powf(0.9))
     }
 }
 
 fn solve_rig(pose: &PetPose, profile: &PetProfile) -> SolvedRig {
+    solve_rig_ex(pose, profile, 1.0)
+}
+
+fn solve_rig_ex(pose: &PetPose, profile: &PetProfile, leg_stance: f32) -> SolvedRig {
     let mut f = RootFrame::from_pose(pose);
     let pelvis_l = Vec3::new(pose.pelvis.x, pose.pelvis.y, pose.pelvis.z);
     let chest_l = Vec3::new(pose.chest.x, pose.chest.y, pose.chest.z);
@@ -398,9 +409,9 @@ fn solve_rig(pose: &PetPose, profile: &PetProfile) -> SolvedRig {
     }; 4];
     for (idx, side, front, lp) in leg_specs {
         let hip_l = if front {
-            hip_off(chest_l, side, 8.6, 5.0 + up, 1.0 + 9.5 * up, pose.chest.roll)
+            hip_off(chest_l, side, 8.6 * leg_stance, 5.0 + up, 1.0 + 9.5 * up, pose.chest.roll)
         } else {
-            hip_off(pelvis_l, side, 9.2 + 2.0 * up, 5.0 - 4.0 * up, 2.5 * up, pose.pelvis.roll)
+            hip_off(pelvis_l, side, (9.2 + 2.0 * up) * leg_stance, 5.0 - 4.0 * up, 2.5 * up, pose.pelvis.roll)
         };
         let dq = ss(4.0, 16.0, lp.y);
         let nq = lp.curl.clamp(0.0, 1.0);
@@ -577,39 +588,186 @@ fn solve_rig(pose: &PetPose, profile: &PetProfile) -> SolvedRig {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Span {
-    part: usize,
-    a: usize,
-    b: usize,
-    rim: u8,
+pub(crate) fn solve_rig_spec(pose: &PetPose, spec: &PetSpec, profile: &PetProfile) -> SolvedRig {
+    if spec.legacy_schnauzer {
+        return solve_rig(pose, profile);
+    }
+    let mut local_pose = *pose;
+    let roll_w = ss(0.55, 1.35, local_pose.root.roll.abs());
+    let drop = spec.rig.body_drop * (1.0 - roll_w);
+    if drop > 0.01 {
+        let pel_y = (local_pose.pelvis.y - drop).max(6.8);
+        let che_y = (local_pose.chest.y - drop).max(7.2);
+        let dy_p = local_pose.pelvis.y - pel_y;
+        let dy_c = local_pose.chest.y - che_y;
+        local_pose.pelvis.y = pel_y;
+        local_pose.chest.y = che_y;
+        local_pose.head.y = (local_pose.head.y - 0.55 * (dy_p + dy_c)).max(10.0);
+    }
+    // Symmetric spine length scaling (keeps feet cleanly planted under hips/shoulders)
+    let spine_s = spec.rig.spine_scale;
+    if (spine_s - 1.0).abs() > 0.01 {
+        let upright_sit = ss(10.0, 22.0, local_pose.chest.y - local_pose.pelvis.y);
+        let eff_s = mix(spine_s, 1.0, (upright_sit * 0.75).max(roll_w * 0.85));
+        let mid_z = 0.5 * (local_pose.pelvis.z + local_pose.chest.z);
+        let dpz = (local_pose.pelvis.z - mid_z) * (eff_s - 1.0);
+        let dcz = (local_pose.chest.z - mid_z) * (eff_s - 1.0);
+        local_pose.pelvis.z += dpz;
+        local_pose.chest.z += dcz;
+        local_pose.head.z += dcz;
+        local_pose.leg_bl.z += dpz * 0.85;
+        local_pose.leg_br.z += dpz * 0.85;
+        local_pose.leg_fl.z += dcz * 0.85;
+        local_pose.leg_fr.z += dcz * 0.85;
+    }
+    match spec.tail.style {
+        TailStyle::CurledSpitz => {
+            local_pose.tail.lift = 1.38;
+            local_pose.tail.curl_up = 3.65;
+            local_pose.tail.ground = 0.0;
+        }
+        TailStyle::Nub => {
+            local_pose.tail.curl_up = local_pose.tail.curl_up.clamp(-0.3, 0.5);
+            local_pose.tail.lift = local_pose.tail.lift.max(0.25);
+        }
+        TailStyle::PlumeLong => {
+            // Graceful saber arch (tuck lower in Stretch/PlayBow so tail never spikes behind the ear!)
+            let stretch_down = ss(4.0, 12.0, local_pose.pelvis.y - local_pose.chest.y);
+            local_pose.tail.lift = mix(local_pose.tail.lift.clamp(0.18, 0.56), 0.12, stretch_down);
+            local_pose.tail.curl_up = mix(local_pose.tail.curl_up.clamp(0.24, 0.72), 0.18, stretch_down);
+        }
+        _ => {}
+    }
+
+    let mut rig = solve_rig_ex(&local_pose, profile, spec.rig.leg_stance);
+    // Elevate & shape CurledSpitz tail into a true 3D donut ring arching clearly above the rump
+    if spec.tail.style == TailStyle::CurledSpitz && rig.tail_n >= 4 {
+        let n = rig.tail_n;
+        let fwd_w = rig.frame.dir(Vec3::new(0.0, 0.0, 1.0));
+        let up_w = rig.frame.dir(Vec3::new(0.0, 1.0, 0.0));
+        let side_w = rig.frame.dir(Vec3::new(1.0, 0.0, 0.0));
+        let wag = local_pose.tail.side * 3.8;
+        let base_p = v_add(v_add(rig.pelvis, fwd_w, -10.5), up_w, 7.5 + 3.0 * rig.up);
+        let ring_c = v_add(v_add(base_p, fwd_w, 1.2), up_w, 9.2);
+        let ring_r = 8.4;
+        for i in 0..=n {
+            let t = i as f32 / n as f32;
+            let ang = -std::f32::consts::FRAC_PI_2 - t * 1.48 * std::f32::consts::PI;
+            let p_ring = v_add(
+                v_add(
+                    v_add(ring_c, fwd_w, -ang.cos() * ring_r),
+                    up_w,
+                    ang.sin() * ring_r,
+                ),
+                side_w,
+                wag * t,
+            );
+            rig.tail[i] = p_ring;
+        }
+    }
+    let es = spec.ear.scale;
+    let esp = spec.ear.spread;
+
+    let (elb, elt, erb, ert) = match spec.ear.style {
+        EarStyle::PointedCat => {
+            let el_t = ear_slice(1.0, local_pose.ear_l.pitch, local_pose.ear_l.splay, 0.0);
+            let el_b = ear_slice(1.0, local_pose.ear_l.pitch, local_pose.ear_l.splay, EAR_H);
+            let er_t = ear_slice(-1.0, local_pose.ear_r.pitch, local_pose.ear_r.splay, 0.0);
+            let er_b = ear_slice(-1.0, local_pose.ear_r.pitch, local_pose.ear_r.splay, EAR_H);
+            (
+                rig.hp(el_b.x * esp, 13.0 + (el_b.y - 13.0) * es, el_b.z),
+                rig.hp(el_t.x * esp, 13.0 + (el_t.y - 13.0) * es, el_t.z),
+                rig.hp(er_b.x * esp, 13.0 + (er_b.y - 13.0) * es, er_b.z),
+                rig.hp(er_t.x * esp, 13.0 + (er_t.y - 13.0) * es, er_t.z),
+            )
+        }
+        EarStyle::UprightDog => {
+            let tilt = spec.ear.tilt_out;
+            let h_len = 22.0 * es;
+            let base_x = 10.6 * esp;
+            let tip_x = (11.2 + tilt * 22.0) * esp;
+            let base_y = 14.0;
+            let tip_y = 14.0 + h_len * (1.0 - tilt * 0.22);
+            (
+                rig.hp(base_x, base_y, -1.6),
+                rig.hp(tip_x, tip_y, -2.0),
+                rig.hp(-base_x, base_y, -1.6),
+                rig.hp(-tip_x, tip_y, -2.0),
+            )
+        }
+        EarStyle::RoundBat => (
+            rig.hp(12.8 * esp, 12.2, -1.2),
+            rig.hp((15.8 + spec.ear.tilt_out * 9.0) * esp, 12.2 + 11.4 * es, -1.6),
+            rig.hp(-12.8 * esp, 12.2, -1.2),
+            rig.hp(-(15.8 + spec.ear.tilt_out * 9.0) * esp, 12.2 + 11.4 * es, -1.6),
+        ),
+        EarStyle::FoldedV => {
+            let ll = (local_pose.ear_l.pitch * 1.45 + local_pose.ear_l.splay * 0.40).clamp(-0.18, 1.15);
+            let lr = (local_pose.ear_r.pitch * 1.45 + local_pose.ear_r.splay * 0.40).clamp(-0.18, 1.15);
+            (
+                rig.hp(10.4 * esp, 18.0 + ll * 1.4, 2.2),
+                rig.hp((14.2 + ll * 3.0) * esp, 12.2 + ll * 3.4, 7.6 + ll * 1.6),
+                rig.hp(-10.4 * esp, 18.0 + lr * 1.4, 2.2),
+                rig.hp(-(14.2 + lr * 3.0) * esp, 12.2 + lr * 3.4, 7.6 + lr * 1.6),
+            )
+        }
+        EarStyle::FloppyLong => {
+            let swing_l = (local_pose.ear_l.splay * 1.5 + local_pose.ear_l.pitch * 1.0).clamp(-1.5, 2.5);
+            let swing_r = (local_pose.ear_r.splay * 1.5 + local_pose.ear_r.pitch * 1.0).clamp(-1.5, 2.5);
+            (
+                rig.hp(13.2 * esp, 12.0, -2.2),
+                rig.hp((17.6 + swing_l * 0.4) * esp, 11.2 - 16.2 * es + swing_l * 0.4, -0.2),
+                rig.hp(-13.2 * esp, 12.0, -2.2),
+                rig.hp(-(17.6 + swing_r * 0.4) * esp, 11.2 - 16.2 * es + swing_r * 0.4, -0.2),
+            )
+        }
+        EarStyle::FoldedCat => (
+            rig.hp(11.4 * esp, 16.0, 0.8),
+            rig.hp(16.6 * esp, 11.6, 5.4),
+            rig.hp(-11.4 * esp, 16.0, 0.8),
+            rig.hp(-16.6 * esp, 11.6, 5.4),
+        ),
+    };
+    rig.ear_l_base = elb;
+    rig.ear_l_tip = elt;
+    rig.ear_r_base = erb;
+    rig.ear_r_tip = ert;
+    rig
 }
 
 #[derive(Clone, Copy)]
-struct Ellipsoid {
-    part: u8,
-    y3d: f32,
-    mx: f32,
-    my: f32,
-    mz: f32,
-    oq: f32,
-    hq: f32,
-    jq: f32,
-    av: f32,
-    mv: f32,
-    dv: f32,
-    mvt: f32,
-    wt: f32,
-    h_depth: f32,
-    vq: f32,
-    pq: f32,
-    rax: f32,
-    faz: f32,
-    wa: f32,
-    la: f32,
-    ya: f32,
-    sh_s: f32,
-    u: f32,
+pub(crate) struct Span {
+    pub part: usize,
+    pub a: usize,
+    pub b: usize,
+    pub rim: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Ellipsoid {
+    pub part: u8,
+    pub y3d: f32,
+    pub mx: f32,
+    pub my: f32,
+    pub mz: f32,
+    pub oq: f32,
+    pub hq: f32,
+    pub jq: f32,
+    pub av: f32,
+    pub mv: f32,
+    pub dv: f32,
+    pub mvt: f32,
+    pub wt: f32,
+    pub h_depth: f32,
+    pub vq: f32,
+    pub pq: f32,
+    pub rax: f32,
+    pub faz: f32,
+    pub wa: f32,
+    pub la: f32,
+    pub ya: f32,
+    pub sh_s: f32,
+    pub u: f32,
 }
 
 impl Default for Ellipsoid {
@@ -627,7 +785,7 @@ impl Default for Ellipsoid {
 pub struct RigRenderer {
     cos_t: [f32; N_DIR],
     sin_t: [f32; N_DIR],
-    ells: Vec<Ellipsoid>,
+    pub(crate) ells: Vec<Ellipsoid>,
     spans: Vec<Span>,
     cx: Vec<f32>,
     cy: Vec<f32>,
@@ -639,11 +797,11 @@ pub struct RigRenderer {
     y_tmp: Vec<f32>,
     sq_next: Vec<i32>,
     cap: usize,
-    gw: usize,
-    gh: usize,
-    x0: f32,
-    y0: f32,
-    step: f32,
+    pub(crate) gw: usize,
+    pub(crate) gh: usize,
+    pub(crate) x0: f32,
+    pub(crate) y0: f32,
+    pub(crate) step: f32,
     sup_buf: [f32; N_DIR],
     mask_buf: Vec<u8>,
     lit_cap: usize,
@@ -652,19 +810,19 @@ pub struct RigRenderer {
     lit_w: Vec<f32>,
     lit_ao: Vec<f32>,
     lit_rim: Vec<f32>,
-    lit_tmp: Vec<f32>,
+    pub(crate) lit_tmp: Vec<f32>,
     lit_pm: Option<Pixmap>,
-    coat_cap: usize,
-    coat_r: Vec<f32>,
-    coat_g: Vec<f32>,
-    coat_b: Vec<f32>,
-    coat_z: Vec<f32>,
-    coat_u: Vec<f32>,
-    coat_w: Vec<f32>,
-    coat_part: Vec<u8>,
-    coat_crease: Vec<f32>,
-    coat_pm: Option<Pixmap>,
-    style: RenderStyle,
+    pub(crate) coat_cap: usize,
+    pub(crate) coat_r: Vec<f32>,
+    pub(crate) coat_g: Vec<f32>,
+    pub(crate) coat_b: Vec<f32>,
+    pub(crate) coat_z: Vec<f32>,
+    pub(crate) coat_u: Vec<f32>,
+    pub(crate) coat_w: Vec<f32>,
+    pub(crate) coat_part: Vec<u8>,
+    pub(crate) coat_crease: Vec<f32>,
+    pub(crate) coat_pm: Option<Pixmap>,
+    pub(crate) style: RenderStyle,
 }
 
 impl RigRenderer {
@@ -809,6 +967,332 @@ impl RigRenderer {
             u: 0.0,
         });
         idx
+    }
+
+    fn build_ellipsoids_spec(
+        &mut self,
+        rig: &mut SolvedRig,
+        pose: &PetPose,
+        spec: &PetSpec,
+        profile: &PetProfile,
+        hi: bool,
+    ) {
+        if spec.legacy_schnauzer {
+            self.build_ellipsoids(rig, pose, profile, hi);
+            return;
+        }
+        let mut temp_profile = *profile;
+        temp_profile.muzzle = 0.0;
+        temp_profile.folded_ears = false;
+        self.build_ellipsoids(rig, pose, &temp_profile, hi);
+
+        let keep_span_end = self.spans.iter().position(|s| s.part == PART_SKULL).unwrap_or(self.spans.len());
+        let keep_ell_end = self.spans.get(keep_span_end).map(|s| s.a).unwrap_or(self.ells.len());
+        self.spans.truncate(keep_span_end);
+        self.ells.truncate(keep_ell_end);
+
+        let push_aniso = |this: &mut Self, part: usize, p: Vec3, a0: Vec3, a1: Vec3, a2: Vec3, d0: f32, d1: f32, d2: f32| {
+            let x2 = d0 * d0;
+            let y2 = d1 * d1;
+            let z2 = d2 * d2;
+            this.push_ell(
+                part,
+                p,
+                a0.x * a0.x * x2 + a1.x * a1.x * y2 + a2.x * a2.x * z2,
+                a0.x * a0.y * x2 + a1.x * a1.y * y2 + a2.x * a2.y * z2,
+                a0.x * a0.z * x2 + a1.x * a1.z * y2 + a2.x * a2.z * z2,
+                a0.y * a0.y * x2 + a1.y * a1.y * y2 + a2.y * a2.y * z2,
+                a0.y * a0.z * x2 + a1.y * a1.z * y2 + a2.y * a2.z * z2,
+                a0.z * a0.z * x2 + a1.z * a1.z * y2 + a2.z * a2.z * z2,
+                None,
+            )
+        };
+
+        // Anisotropic torso lateral width (chest_width / pelvis_width)
+        let cw_s = spec.rig.chest_width;
+        let pw_s = spec.rig.pelvis_width;
+        if (cw_s - 1.0).abs() > 0.01 || (pw_s - 1.0).abs() > 0.01 {
+            if let Some(body_sp) = self.spans.iter().find(|s| s.part == PART_BODY).copied() {
+                let side_w = rig.frame.dir(Vec3::new(1.0, 0.0, 0.0));
+                let up_w = rig.frame.dir(Vec3::new(0.0, 1.0, 0.0));
+                let fwd_w = rig.frame.dir(Vec3::new(0.0, 0.0, 1.0));
+                let rp = mix(profile.body_pelvis[0], profile.body_pelvis[1], rig.up);
+                let rm = mix(profile.body_mid[0], profile.body_mid[1], rig.up);
+                let rc = mix(profile.body_chest[0], profile.body_chest[1], rig.up);
+                let b_extra = self.ells.len();
+                for idx in body_sp.a..=body_sp.b {
+                    let u = self.ells[idx].u;
+                    if u > 1.05 {
+                        continue;
+                    }
+                    let lat = mix(pw_s, cw_s, u.clamp(0.0, 1.0));
+                    if (lat - 1.0).abs() <= 0.02 {
+                        continue;
+                    }
+                    let k = 1.0 - u;
+                    let base_r = k * k * rp + 2.0 * u * k * rm + u * u * rc;
+                    let center = v_lerp(rig.pelvis, rig.chest, u);
+                    push_aniso(self, PART_BODY, center, side_w, up_w, fwd_w, base_r * lat, base_r * 0.96, base_r * 0.96);
+                }
+                if self.ells.len() > b_extra {
+                    self.spans.push(Span { part: PART_BODY, a: b_extra, b: self.ells.len() - 1, rim: 0 });
+                }
+            }
+        }
+
+        // Feathered downward plume lobes along PlumeLong tails (Golden Retriever & Ragdoll)
+        if spec.tail.style == TailStyle::PlumeLong && rig.tail_n >= 4 {
+            let side_w = rig.frame.dir(Vec3::new(1.0, 0.0, 0.0));
+            let up_w = rig.frame.dir(Vec3::new(0.0, 1.0, 0.0));
+            let fwd_w = rig.frame.dir(Vec3::new(0.0, 0.0, 1.0));
+            let tb_plume = self.ells.len();
+            let tn = rig.tail_n;
+            for i in 1..tn {
+                let u = i as f32 / tn as f32;
+                if u < 0.22 || u > 0.96 {
+                    continue;
+                }
+                let env = ((u - 0.18) / 0.72).clamp(0.0, 1.0);
+                let fan = (env * std::f32::consts::PI).sin().max(0.0).powf(0.6);
+                let base_r = rig.tr(i as f32);
+                let plume_r = base_r * (1.0 + 0.62 * fan);
+                let p = v_add(rig.tail[i], up_w, -0.48 * plume_r);
+                push_aniso(self, PART_TAIL, p, side_w, up_w, fwd_w, base_r * 1.12, plume_r * 1.24, base_r * 1.18);
+            }
+            if self.ells.len() > tb_plume {
+                self.spans.push(Span { part: PART_TAIL, a: tb_plume, b: self.ells.len() - 1, rim: 0 });
+            }
+        }
+
+        // 7-part mirror-symmetric canine craniofacial rig (ZERO brow-to-muzzle bridge for authentic Stop!)
+        let sb = self.ells.len();
+        let sk = profile.skull;
+        let mz = spec.muzzle.length.max(0.18);
+        let sw = spec.muzzle.snout_width;
+        let sh = spec.muzzle.snout_height;
+        let cf = spec.muzzle.cheek_fullness;
+        let jd = spec.muzzle.jaw_depth;
+        let bp = spec.muzzle.brow_prominence;
+
+        push_aniso(self, PART_SKULL, rig.head, rig.head_x, rig.head_y, rig.head_z, sk[0], sk[1], sk[2]);
+        match spec.muzzle.style {
+            MuzzleStyle::CatShort => {
+                if cf > 1.04 {
+                    // Natural feline "发腮" cheek fullness
+                    push_aniso(self, PART_SKULL, rig.hp(10.0 * cf.min(1.3), -4.6, 6.0), rig.head_x, rig.head_y, rig.head_z, 8.2 * cf * 0.85, 7.6, 7.8);
+                    push_aniso(self, PART_SKULL, rig.hp(-10.0 * cf.min(1.3), -4.6, 6.0), rig.head_x, rig.head_y, rig.head_z, 8.2 * cf * 0.85, 7.6, 7.8);
+                }
+            }
+            MuzzleStyle::DogMedium => {
+                // 1,2: bilateral brow ridges (orbital arch -> crisp concave Stop!)
+                push_aniso(self, PART_SKULL, rig.hp(6.8, 8.6, 12.2), rig.head_x, rig.head_y, rig.head_z, 5.2, 2.8 * (0.6 + 0.55 * bp), 4.4 * (0.6 + 0.55 * bp));
+                push_aniso(self, PART_SKULL, rig.hp(-6.8, 8.6, 12.2), rig.head_x, rig.head_y, rig.head_z, 5.2, 2.8 * (0.6 + 0.55 * bp), 4.4 * (0.6 + 0.55 * bp));
+                // 3: forward muzzle bridge below eyes
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -3.4, 16.5 + 3.2 * mz), rig.head_x, rig.head_y, rig.head_z, 6.6 * sw, 4.2 * sh, 6.8 * mz);
+                // 4,5: cheek / lip flew cushions
+                push_aniso(self, PART_SKULL, rig.hp(7.4 * cf.min(1.25), -5.6, 12.8), rig.head_x, rig.head_y, rig.head_z, 6.4 * cf, 5.4, 6.4);
+                push_aniso(self, PART_SKULL, rig.hp(-7.4 * cf.min(1.25), -5.6, 12.8), rig.head_x, rig.head_y, rig.head_z, 6.4 * cf, 5.4, 6.4);
+                // 6: lower jaw / chin
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -8.0, 15.6 + 2.4 * mz), rig.head_x, rig.head_y, rig.head_z, 6.0 * sw, 3.8 * jd, 5.8 * mz);
+            }
+            MuzzleStyle::DogFluffyRound => {
+                // 1,2: soft rounded upper brow pillows
+                push_aniso(self, PART_SKULL, rig.hp(7.8, 7.6, 9.6), rig.head_x, rig.head_y, rig.head_z, 7.6, 6.0 * (0.7 + 0.35 * bp), 6.2);
+                push_aniso(self, PART_SKULL, rig.hp(-7.8, 7.6, 9.6), rig.head_x, rig.head_y, rig.head_z, 7.6, 6.0 * (0.7 + 0.35 * bp), 6.2);
+                // 3: compact plush rounded snout
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -4.6, 14.2 + 1.4 * mz), rig.head_x, rig.head_y, rig.head_z, 7.2 * sw, 5.0 * sh, 5.2 * mz);
+                // 4,5: powder-puff cloud cheek puffs
+                push_aniso(self, PART_SKULL, rig.hp(10.8 * cf.min(1.25), -2.6, 6.0), rig.head_x, rig.head_y, rig.head_z, 9.6 * cf, 9.2, 8.8);
+                push_aniso(self, PART_SKULL, rig.hp(-10.8 * cf.min(1.25), -2.6, 6.0), rig.head_x, rig.head_y, rig.head_z, 9.6 * cf, 9.2, 8.8);
+                // 6: fluffy lower chin cushion
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -8.8, 12.8 + 1.0 * mz), rig.head_x, rig.head_y, rig.head_z, 7.6 * sw, 4.4 * jd, 5.0 * mz);
+            }
+            MuzzleStyle::BoxyBeard => {
+                push_aniso(self, PART_SKULL, rig.hp(7.4, 9.8, 13.4), rig.head_x, rig.head_y, rig.head_z, 4.8 * mz, 2.4 * mz, 4.2 * mz);
+                push_aniso(self, PART_SKULL, rig.hp(-7.4, 9.8, 13.4), rig.head_x, rig.head_y, rig.head_z, 4.8 * mz, 2.4 * mz, 4.2 * mz);
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -2.4, 19.8), rig.head_x, rig.head_y, rig.head_z, 7.8 * mz, 4.4 * mz, 9.2 * mz);
+                push_aniso(self, PART_SKULL, rig.hp(6.4, -7.2, 20.6), rig.head_x, rig.head_y, rig.head_z, 6.8 * mz, 6.8 * mz, 8.6 * mz);
+                push_aniso(self, PART_SKULL, rig.hp(-6.4, -7.2, 20.6), rig.head_x, rig.head_y, rig.head_z, 6.8 * mz, 6.8 * mz, 8.6 * mz);
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -10.8, 20.2), rig.head_x, rig.head_y, rig.head_z, 9.0 * mz, 5.2 * mz, 8.8 * mz);
+            }
+            MuzzleStyle::FlatSnub => {
+                // 1,2: pronounced Frenchie/Pug brow bosses above flat recessed nasal stop
+                push_aniso(self, PART_SKULL, rig.hp(7.6, 8.2, 10.6), rig.head_x, rig.head_y, rig.head_z, 5.8, 3.4 * (0.65 + 0.55 * bp), 4.6 * (0.65 + 0.55 * bp));
+                push_aniso(self, PART_SKULL, rig.hp(-7.6, 8.2, 10.6), rig.head_x, rig.head_y, rig.head_z, 5.8, 3.4 * (0.65 + 0.55 * bp), 4.6 * (0.65 + 0.55 * bp));
+                // 3: ultra-recessed wide snub nose pad
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -4.6, 10.4 + 0.6 * mz), rig.head_x, rig.head_y, rig.head_z, 7.8 * sw, 4.6 * sh, 3.6 * mz);
+                // 4,5: chubby square jowl / flew cushions
+                push_aniso(self, PART_SKULL, rig.hp(8.6 * cf.min(1.25), -6.4, 10.2), rig.head_x, rig.head_y, rig.head_z, 6.8 * cf, 6.2, 5.6);
+                push_aniso(self, PART_SKULL, rig.hp(-8.6 * cf.min(1.25), -6.4, 10.2), rig.head_x, rig.head_y, rig.head_z, 6.8 * cf, 6.2, 5.6);
+                // 6: thick square lower jaw / chin
+                push_aniso(self, PART_SKULL, rig.hp(0.0, -8.8, 9.8 + 0.5 * mz), rig.head_x, rig.head_y, rig.head_z, 7.6 * sw, 4.6 * jd, 3.4 * mz);
+            }
+        }
+        self.spans.push(Span { part: PART_SKULL, a: sb, b: self.ells.len() - 1, rim: 2 });
+
+        let es = spec.ear.scale;
+        let esp = spec.ear.spread;
+        let eth = spec.ear.thickness;
+        let tilt_out = spec.ear.tilt_out;
+        let round = spec.ear.tip_roundness;
+        for (part, side, ep) in [(PART_EAR_L, 1.0f32, pose.ear_l), (PART_EAR_R, -1.0f32, pose.ear_r)] {
+            let eb = self.ells.len();
+            let cnt = if hi { 12 } else { 6 };
+            let base_is_first: bool;
+            match spec.ear.style {
+                EarStyle::RoundBat => {
+                    base_is_first = true;
+                    // Semicircular radar-dish Frenchie bat ear (1.1:1 aspect in BOTH front AND -90° side profile!)
+                    let sway = (ep.splay * 1.0).clamp(-0.9, 1.3);
+                    let steps = cnt.max(7);
+                    for i in 0..steps {
+                        let t = i as f32 / (steps - 1) as f32;
+                        let lx = side * mix(12.8, 15.8 + tilt_out * 9.0 + sway, t) * esp;
+                        let ly = mix(12.2, 12.2 + 11.4 * es, t);
+                        let lz = mix(-1.2, -1.6, t) + 1.2 * (t * std::f32::consts::PI).sin();
+                        let crown = (1.0 - (t - 0.52).max(0.0).powi(2) * 1.35).max(0.76);
+                        let hw = mix(7.6, 9.2, (t * 1.4).min(1.0)) * crown * es;
+                        let hh = mix(4.2, 6.2, t) * es;
+                        // Wide front-to-back rounded cup so -90° side profile reads as a plush rounded bat ear, NEVER a spike!
+                        let th = mix(6.8, 8.2, (t * 1.3).min(1.0)) * crown * eth * es;
+                        push_aniso(self, part, rig.hp(lx, ly, lz), rig.head_x, rig.head_y, rig.head_z, hw, hh, th);
+                    }
+                }
+                EarStyle::UprightDog => {
+                    base_is_first = true;
+                    // Anatomical canine upright ear: wide base, outward tilt, spoon/alert tip roundness, real 3D thickness
+                    let sway = (ep.splay * 1.4).clamp(-1.2, 1.8);
+                    let h_len = 22.0 * es;
+                    let steps = cnt.max(7);
+                    for i in 0..steps {
+                        let t = i as f32 / (steps - 1) as f32;
+                        let lx = side * mix(10.6, 11.2 + tilt_out * 22.0 + sway, t) * esp;
+                        let ly = 14.0 + h_len * t * (1.0 - tilt_out * 0.22);
+                        let lz = mix(-1.6, -2.0, t) + 1.6 * (t * std::f32::consts::PI).sin().max(0.0);
+                        // Blend between alert Shiba triangle (round=0.38) and Corgi oval spoon (round=0.86)
+                        let belly = 1.0 + 0.34 * round * (t * std::f32::consts::PI).sin().max(0.0);
+                        let tip_w = mix(1.8, 5.2, round);
+                        let hw = mix(7.6, tip_w, t.powf(mix(0.85, 1.45, round))) * belly * es;
+                        let hh = mix(3.8, mix(2.6, 4.8, round), t) * es;
+                        let th = mix(5.8, 3.4, t) * eth * es;
+                        push_aniso(self, part, rig.hp(lx, ly, lz), rig.head_x, rig.head_y, rig.head_z, hw, hh, th);
+                    }
+                }
+                EarStyle::PointedCat => {
+                    base_is_first = false;
+                    for i in 0..cnt {
+                        let ba = i as f32 / (cnt - 1) as f32;
+                        let wa = EAR_H * (0.4 * ba + 0.6 * ba * ba);
+                        let sl_e = ear_slice(side, ep.pitch, ep.splay, wa);
+                        let (sa, ca) = sl_e.a.sin_cos();
+                        let (sb_a, cb_a) = sl_e.b.sin_cos();
+                        let va = |sq_v: f32, ov: f32, gv: f32| {
+                            let pv = ov * ca - gv * sa;
+                            let ev = ov * sa + gv * ca;
+                            let nq = sq_v * cb_a - pv * sb_a;
+                            let xa = sq_v * sb_a + pv * cb_a;
+                            Vec3::new(
+                                rig.head_x.x * nq + rig.head_y.x * xa + rig.head_z.x * ev,
+                                rig.head_x.y * nq + rig.head_y.y * xa + rig.head_z.y * ev,
+                                rig.head_x.z * nq + rig.head_y.z * xa + rig.head_z.z * ev,
+                            )
+                        };
+                        push_aniso(
+                            self,
+                            part,
+                            rig.hp(sl_e.x * esp, 13.0 + (sl_e.y - 13.0) * es, sl_e.z),
+                            va(1.0, 0.0, 0.0),
+                            va(0.0, 1.0, 0.0),
+                            va(0.0, 0.0, 1.0),
+                            sl_e.hw * es,
+                            (1.0 + 0.03 * wa) * es,
+                            sl_e.th * eth * es,
+                        );
+                    }
+                }
+                EarStyle::FoldedV => {
+                    base_is_first = true;
+                    let lift = (ep.pitch * 1.45 + ep.splay * 0.40).clamp(-0.18, 1.15);
+                    for i in 0..cnt {
+                        let t = i as f32 / (cnt - 1) as f32;
+                        let (lx, ly, lz) = if t < 0.46 {
+                            let u = t / 0.46;
+                            let om = 1.0 - u;
+                            (
+                                side * (om * om * 10.4 + 2.0 * om * u * 16.2 + u * u * 20.2) * esp,
+                                om * om * (18.0 + lift * 1.4) + 2.0 * om * u * (19.4 + lift * 1.8) + u * u * (14.6 + lift * 1.6),
+                                om * om * 2.2 + 2.0 * om * u * 0.4 + u * u * (-1.8),
+                            )
+                        } else {
+                            let u = (t - 0.46) / 0.54;
+                            (
+                                side * mix(19.0, 14.2 + lift * 3.0, u) * esp,
+                                mix(15.8 + lift * 1.6, 12.2 + lift * 3.4, u),
+                                mix(-0.4, 7.6 + lift * 1.6, u),
+                            )
+                        };
+                        push_aniso(self, part, rig.hp(lx, ly, lz), rig.head_x, rig.head_y, rig.head_z, mix(3.8, 2.0, t) * es, mix(2.4, 1.8, t) * es, mix(3.4, 2.2, t) * eth * es);
+                    }
+                }
+                EarStyle::FloppyLong => {
+                    base_is_first = true;
+                    // True 2-stage anatomical high-fold triangular drop ear (root tucked smoothly below skull crown!)
+                    let swing = (ep.splay * 1.5 + ep.pitch * 1.0).clamp(-1.5, 2.5);
+                    let steps = cnt.max(7);
+                    for i in 0..steps {
+                        let t = i as f32 / (steps - 1) as f32;
+                        let (lx, ly, lz, rx, ry, rz) = if t <= 0.28 {
+                            let u = t / 0.28;
+                            (
+                                side * mix(13.2, 18.2, u) * esp,
+                                mix(12.0, 11.2, u),
+                                mix(-2.2, -2.4, u),
+                                mix(4.0, 5.0, u) * es,
+                                mix(3.0, 3.8, u) * es,
+                                mix(4.2, 4.4, u) * eth * es,
+                            )
+                        } else {
+                            let u = (t - 0.28) / 0.72;
+                            let lobe = (u * std::f32::consts::PI).sin().max(0.0).powf(0.6);
+                            (
+                                side * mix(18.2, 17.6 + swing * 0.4, u) * esp,
+                                mix(11.2, 11.2 - 16.2 * es + swing * 0.4, u),
+                                mix(-2.4, -0.2, u),
+                                (mix(5.0, 4.2, u) + 1.2 * lobe) * es,
+                                mix(3.8, 4.4, u) * es,
+                                mix(4.4, 3.6, u) * eth * es,
+                            )
+                        };
+                        push_aniso(self, part, rig.hp(lx, ly, lz), rig.head_x, rig.head_y, rig.head_z, rx, ry, rz);
+                    }
+                }
+                EarStyle::FoldedCat => {
+                    base_is_first = true;
+                    for i in 0..cnt {
+                        let t = i as f32 / (cnt - 1) as f32;
+                        let lx = side * mix(11.4, 16.6, t) * esp;
+                        let ly = mix(16.0, 11.6, t);
+                        let lz = mix(0.8, 5.4, t);
+                        push_aniso(self, part, rig.hp(lx, ly, lz), rig.head_x, rig.head_y, rig.head_z, mix(4.2, 2.2, t) * es, mix(3.2, 1.8, t) * es, mix(3.6, 2.0, t) * eth * es);
+                    }
+                }
+            }
+            self.spans.push(Span { part, a: eb, b: self.ells.len() - 1, rim: 3 });
+            // CRITICAL FIX: always anchor the EAR BASE (never the tip!) to the skull center!
+            let b_anchor = if base_is_first { eb } else { self.ells.len() - 1 };
+            push_aniso(
+                self,
+                PART_SKULL,
+                rig.head,
+                rig.head_x,
+                rig.head_y,
+                rig.head_z,
+                sk[0] * 0.995,
+                sk[1] * 0.995,
+                sk[2] * 0.995,
+            );
+            self.spans.push(Span { part, a: b_anchor, b: self.ells.len() - 1, rim: 0 });
+        }
     }
 
     fn build_ellipsoids(&mut self, rig: &mut SolvedRig, pose: &PetPose, profile: &PetProfile, hi: bool) {
@@ -1071,7 +1555,7 @@ impl RigRenderer {
         }
     }
 
-    fn depth_at(&self, x: f32, y: f32, skip_mask: u32) -> f32 {
+    pub(crate) fn depth_at(&self, x: f32, y: f32, skip_mask: u32) -> f32 {
         let mut best = -1e9f32;
         for el in &self.ells {
             if (skip_mask >> (el.part as u32)) & 1 != 0 {
@@ -1277,6 +1761,18 @@ impl RigRenderer {
     }
 
     fn compose_sdf(&mut self, scale: f32, stride: usize, rig: &SolvedRig, pose: &PetPose, profile: &PetProfile) {
+        self.compose_sdf_ex(scale, stride, rig, pose, profile, None);
+    }
+
+    fn compose_sdf_ex(
+        &mut self,
+        scale: f32,
+        stride: usize,
+        rig: &SolvedRig,
+        pose: &PetPose,
+        profile: &PetProfile,
+        muzzle_style: Option<MuzzleStyle>,
+    ) {
         self.alloc_grid(scale);
         let area = self.gw * self.gh;
         let mut active = [false; 9];
@@ -1288,9 +1784,24 @@ impl RigRenderer {
             }
             let m_end = sp.b.max(sp.a + 1);
             let is_leg = sp.rim == 1 && sp.part != PART_TAIL;
-            if sp.part == PART_SKULL && profile.muzzle > 0.0 && sp.b == sp.a + 6 {
-                // 100% mirror-symmetric cranium/brow + muzzle/beard pairs (no brow-to-muzzle hull bridge so BOTH sides keep a crisp brow-stop notch!)
+            let count = sp.b + 1 - sp.a;
+            if sp.part == PART_SKULL && profile.muzzle > 0.0 && count == 7 {
+                // 100% mirror-symmetric cranium/brow + muzzle/jaw pairs (NO brow-to-muzzle hull bridge so ALL dog breeds keep a crisp canine Stop!)
+                let _ = muzzle_style;
                 for &(u, v) in &[(0usize, 1usize), (0, 2), (1, 2), (3, 4), (3, 5), (4, 5), (4, 6), (5, 6)] {
+                    self.stamp_capsule(PART_SKULL, sp.a + u, sp.a + v, stride, 0.0, 0.0);
+                }
+            } else if sp.part == PART_SKULL && count == 3 {
+                // Cat cheek puffs ("发腮") bridged softly to cranium only
+                for &(u, v) in &[(0usize, 1usize), (0, 2)] {
+                    self.stamp_capsule(PART_SKULL, sp.a + u, sp.a + v, stride, 0.0, 0.0);
+                }
+            } else if sp.part == PART_SKULL && count == 5 {
+                let pairs: &[(usize, usize)] = match muzzle_style {
+                    Some(MuzzleStyle::DogFluffyRound) => &[(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 4), (3, 4)],
+                    _ => &[(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 4), (3, 4), (1, 4)],
+                };
+                for &(u, v) in pairs {
                     self.stamp_capsule(PART_SKULL, sp.a + u, sp.a + v, stride, 0.0, 0.0);
                 }
             } else {
@@ -1569,6 +2080,30 @@ impl RigRenderer {
         }
     }
 
+    pub(crate) fn draw_rim_spec(&self, pixmap: &mut Pixmap, scale: f32, rig: &SolvedRig, spec: &PetSpec, profile: &PetProfile, xf: Transform) {
+        let is_dog = spec.species.is_dog();
+        let line_art = self.style == RenderStyle::LineArt;
+        let f = if line_art && is_dog {
+            1.25f32.max(1.2 / scale.max(0.2))
+        } else {
+            0.85f32.max(1.0 / scale.max(0.2))
+        };
+        let ink = spec.palette.ink;
+        let paint = if is_dog {
+            if line_art {
+                solid_paint(ink, 0.90)
+            } else {
+                solid_paint(ink, 0.34)
+            }
+        } else if line_art {
+            solid_paint(ink, 0.88)
+        } else {
+            solid_paint(ink, 0.65)
+        };
+        let skip_chin_beard = spec.muzzle.style == MuzzleStyle::BoxyBeard;
+        self.draw_rim_inner(pixmap, scale, rig, profile, xf, is_dog, line_art, f, paint, skip_chin_beard);
+    }
+
     fn draw_rim(&self, pixmap: &mut Pixmap, scale: f32, rig: &SolvedRig, profile: &PetProfile, xf: Transform) {
         let is_dog = profile.furnish.is_some();
         let line_art = self.style == RenderStyle::LineArt;
@@ -1586,6 +2121,23 @@ impl RigRenderer {
         } else {
             solid_paint(profile.rim, 1.0)
         };
+        self.draw_rim_inner(pixmap, scale, rig, profile, xf, is_dog, line_art, f, paint, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_rim_inner(
+        &self,
+        pixmap: &mut Pixmap,
+        _scale: f32,
+        rig: &SolvedRig,
+        profile: &PetProfile,
+        xf: Transform,
+        is_dog: bool,
+        line_art: bool,
+        f: f32,
+        paint: Paint<'static>,
+        skip_chin_beard: bool,
+    ) {
         let mut pb = PathBuilder::new();
         for sp in &self.spans {
             if sp.rim == 0 || (is_dog && (1..=4).contains(&sp.part)) {
@@ -1635,7 +2187,7 @@ impl RigRenderer {
             } else {
                 None
             };
-            let skip_chin = line_art && is_dog && a == 2 && (rig.head_z.y * SE + rig.head_z.z * CE) > 0.25;
+            let skip_chin = skip_chin_beard && line_art && is_dog && a == 2 && (rig.head_z.y * SE + rig.head_z.z * CE) > 0.25;
             let q_chin = project(rig.hp(0.0, -13.0, 23.0));
             let chin_r = 12.5 * profile.head_scale;
             let bb = self.part_bbox(sp.part);
@@ -1856,7 +2408,7 @@ impl RigRenderer {
         loops
     }
 
-    fn decal<'a>(&'a self, rig: &'a SolvedRig, profile: &PetProfile, az: f32, el: f32, eps: f32) -> impl Fn(f32, f32) -> DecalPt + 'a {
+    pub(crate) fn decal<'a>(&'a self, rig: &'a SolvedRig, profile: &PetProfile, az: f32, el: f32, eps: f32) -> impl Fn(f32, f32) -> DecalPt + 'a {
         let sk = profile.skull;
         let (saz, caz) = az.sin_cos();
         let (sel, cel) = el.sin_cos();
@@ -1891,7 +2443,7 @@ impl RigRenderer {
         }
     }
 
-    fn draw_stripes(&self, pixmap: &mut Pixmap, rig: &SolvedRig, pose: &PetPose, profile: &PetProfile, stripe: [u8; 3], xf: Transform, hi: bool, mask: &Mask) {
+    pub(crate) fn draw_stripes(&self, pixmap: &mut Pixmap, rig: &SolvedRig, pose: &PetPose, profile: &PetProfile, stripe: [u8; 3], xf: Transform, hi: bool, mask: &Mask) {
         let samples = if hi { 28 } else { 16 };
         let paint = solid_paint(stripe, 1.0);
         let mut pb = PathBuilder::new();
@@ -2121,7 +2673,7 @@ impl RigRenderer {
 
     /// Analytic 3D ellipsoid soft-lighting pass (key light + raymarched self-shadow AO + back-rim),
     /// composited cleanly inside `mask` with `HardLight` blend for smooth blind-box figurine volume.
-    fn draw_lit_shading(&mut self, pixmap: &mut Pixmap, scale: f32, xf: Transform, mask: &Mask) {
+    pub(crate) fn draw_lit_shading(&mut self, pixmap: &mut Pixmap, scale: f32, xf: Transform, mask: &Mask) {
         if self.ells.is_empty() || self.gw == 0 || self.gh == 0 {
             return;
         }
@@ -4186,8 +4738,151 @@ impl RigRenderer {
         cy: f32,
         scale: f32,
         debug_bones: bool,
+        held_toy: Option<&mut crate::yarn::YarnBall>,
+    ) {
+        let spec = PetSpec::from_preset(pet);
+        self.render_at_spec(pixmap, pose, &spec, cx, cy, scale, debug_bones, held_toy);
+    }
+
+    pub fn render_at_spec(
+        &mut self,
+        pixmap: &mut Pixmap,
+        pose: &PetPose,
+        spec: &PetSpec,
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        debug_bones: bool,
         mut held_toy: Option<&mut crate::yarn::YarnBall>,
     ) {
+        if spec.legacy_schnauzer {
+            self.render_at_schnauzer_legacy(pixmap, pose, cx, cy, scale, debug_bones, held_toy);
+            return;
+        }
+        let profile = spec.to_profile();
+        let hi = scale > 3.0;
+        let stride = if hi { 1 } else { 2 };
+        let xf = Transform::from_row(scale, 0.0, 0.0, scale, cx, cy);
+
+        let mut rig = solve_rig_spec(pose, spec, &profile);
+        self.build_ellipsoids_spec(&mut rig, pose, spec, &profile, false);
+
+        self.draw_shadow(pixmap, pose, xf, hi);
+        draw_fx(pixmap, &rig, pose, &profile, false, xf);
+
+        if hi {
+            self.build_ellipsoids_spec(&mut rig, pose, spec, &profile, true);
+        }
+        self.eval_supports(stride);
+        self.compose_sdf_ex(scale, stride, &rig, pose, &profile, Some(spec.muzzle.style));
+
+        let mut local_pose = *pose;
+        if held_toy.is_some() && spec.species.is_dog() {
+            local_pose.tongue = 0.0;
+            local_pose.mouth_open = 0.0;
+        }
+        let pose = &local_pose;
+
+        let mouth_anchor = if held_toy.is_some() && spec.species.is_dog() {
+            let z_tip = match spec.muzzle.style {
+                MuzzleStyle::FlatSnub => 24.5,
+                MuzzleStyle::DogFluffyRound => 27.0,
+                MuzzleStyle::DogMedium => 28.0 + 2.2 * spec.muzzle.length,
+                _ => 30.8,
+            };
+            let mp = project(rig.hp(0.0, -10.5, z_tip));
+            let face_z = rig.head_z.y * SE + rig.head_z.z * CE;
+            Some((cx + mp.x * scale, cy + mp.y * scale, face_z))
+        } else {
+            None
+        };
+        if let Some((bx, by, face_z)) = mouth_anchor {
+            if face_z < -0.15 {
+                if let Some(toy) = held_toy.as_deref_mut() {
+                    toy.render_in_mouth(pixmap, bx, by);
+                }
+            }
+        }
+
+        let full_bb = [0, 0, self.gw - 1, self.gh - 1];
+        let out_loops = self.marching_squares(99, profile.outline, 6, full_bb);
+        if let Some(p) = Self::loops_to_path(&out_loops) {
+            pixmap.fill_path(&p, &solid_paint(spec.palette.sticker, 1.0), FillRule::Winding, xf, None);
+        }
+
+        let line_art = self.style == RenderStyle::LineArt;
+        let fur_loops = self.marching_squares(99, 0.0, 1, full_bb);
+        let fur_path = Self::loops_to_path(&fur_loops);
+        if let Some(ref p) = fur_path {
+            let base_fur = if line_art { spec.palette.resolved_light() } else { spec.palette.primary };
+            pixmap.fill_path(p, &solid_paint(base_fur, 1.0), FillRule::Winding, xf, None);
+        }
+
+        if let Some(ref p) = fur_path {
+            if let Some(mut mask) = Mask::new(pixmap.width(), pixmap.height()) {
+                mask.fill_path(p, FillRule::Winding, true, xf);
+                self.draw_modular_coat(pixmap, &rig, pose, spec, &profile, scale, xf, hi, &mask);
+                if spec.pattern.kind == PatternKind::Tabby {
+                    let stripe = spec.palette.accent.unwrap_or_else(|| spec.palette.resolved_dark());
+                    self.draw_stripes(pixmap, &rig, pose, &profile, stripe, xf, hi, &mask);
+                }
+                if !line_art {
+                    self.draw_lit_shading(pixmap, scale, xf, &mask);
+                }
+                self.draw_modular_accessory(pixmap, &rig, pose, spec, &profile, xf, &mask);
+            }
+        }
+
+        if let Some(ref p) = fur_path {
+            if line_art {
+                pixmap.stroke_path(p, &solid_paint(spec.palette.ink, 1.0), &round_stroke(1.9), xf, None);
+            } else {
+                pixmap.stroke_path(p, &solid_paint(spec.palette.ink, 0.36), &round_stroke(0.85), xf, None);
+            }
+        }
+
+        if let Some((bx, by, face_z)) = mouth_anchor {
+            if face_z >= -0.15 {
+                if let Some(toy) = held_toy {
+                    toy.render_in_mouth(pixmap, bx, by);
+                }
+            }
+        }
+
+        self.draw_modular_face(pixmap, &rig, pose, spec, &profile, scale, hi, xf);
+        self.draw_rim_spec(pixmap, scale, &rig, spec, &profile, xf);
+        draw_fx(pixmap, &rig, pose, &profile, true, xf);
+        if debug_bones {
+            draw_bones(pixmap, &rig, scale, xf);
+        }
+    }
+
+    pub fn render_frame_spec(
+        &mut self,
+        pixmap: &mut Pixmap,
+        pose: &PetPose,
+        spec: &PetSpec,
+        origin_x: f32,
+        origin_y: f32,
+        scale: f32,
+        debug_bones: bool,
+        held_toy: Option<&mut crate::yarn::YarnBall>,
+    ) {
+        pixmap.fill(Color::TRANSPARENT);
+        self.render_at_spec(pixmap, pose, spec, origin_x, origin_y, scale, debug_bones, held_toy);
+    }
+
+    fn render_at_schnauzer_legacy(
+        &mut self,
+        pixmap: &mut Pixmap,
+        pose: &PetPose,
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        debug_bones: bool,
+        mut held_toy: Option<&mut crate::yarn::YarnBall>,
+    ) {
+        let pet = PetId::Schnauzer;
         let profile = pet.profile();
         let hi = scale > 3.0;
         let stride = if hi { 1 } else { 2 };
@@ -4341,6 +5036,7 @@ impl RigRenderer {
         self.render_frame_with_toy(pixmap, pose, pet, origin_x, origin_y, scale, debug_bones, None);
     }
 
+    #[cfg(test)]
     pub fn render_frame_with_toy(
         &mut self,
         pixmap: &mut Pixmap,
@@ -4358,14 +5054,14 @@ impl RigRenderer {
 }
 
 #[derive(Clone, Copy)]
-struct DecalPt {
-    u: f32,
-    v: f32,
-    f: f32,
-    ok: bool,
+pub(crate) struct DecalPt {
+    pub u: f32,
+    pub v: f32,
+    pub f: f32,
+    pub ok: bool,
 }
 
-fn solid_paint(rgb: [u8; 3], a: f32) -> Paint<'static> {
+pub(crate) fn solid_paint(rgb: [u8; 3], a: f32) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color(Color::from_rgba8(
         rgb[0],
@@ -4377,7 +5073,7 @@ fn solid_paint(rgb: [u8; 3], a: f32) -> Paint<'static> {
     p
 }
 
-fn round_stroke(width: f32) -> Stroke {
+pub(crate) fn round_stroke(width: f32) -> Stroke {
     Stroke {
         width: width.max(0.5),
         line_cap: LineCap::Round,
@@ -4386,7 +5082,7 @@ fn round_stroke(width: f32) -> Stroke {
     }
 }
 
-fn stroke_decal(pixmap: &mut Pixmap, pts: &[DecalPt], closed: bool, width: f32, min_w: f32, col: [u8; 3], alpha: f32, xf: Transform) {
+pub(crate) fn stroke_decal(pixmap: &mut Pixmap, pts: &[DecalPt], closed: bool, width: f32, min_w: f32, col: [u8; 3], alpha: f32, xf: Transform) {
     let mut f_sum = 0.0f32;
     let mut ok_cnt = 0usize;
     for p in pts {

@@ -1,0 +1,98 @@
+{
+  "id": "ragdoll_cat",
+  "name": "布偶猫（海双）",
+  "species": "cat",
+  "word": "MEOW",
+  "toy": "yarn",
+  "default_style": "soft3d",
+  "rig": {
+    "head_scale": 1.0,
+    "head_pull": 0.88,
+    "skull": [19.0, 16.4, 15.2],
+    "thigh": 11.4,
+    "shin": 11.2,
+    "upper": 10.4,
+    "fore": 10.4,
+    "body_drop": 0.0,
+    "body_pelvis": [12.4, 15.2],
+    "body_mid": [12.0, 14.8],
+    "body_chest": [13.2, 15.0],
+    "body_neck": [10.0, 11.6],
+    "leg_front": [8.4, 9.2],
+    "leg_back": [[9.4, 11.2], [9.0, 10.2]],
+    "paw": 7.2,
+    "foot": [5.0, 7.8, 6.6],
+    "tail_n": 12,
+    "tail_len": 40.0,
+    "tail_r0": 5.4,
+    "tail_r1": 4.8,
+    "tail_pom_r": 0.0,
+    "outline": 3.1,
+    "ear_melt": 2.4,
+    "eye_az": 0.50,
+    "eye_el": 0.16,
+    "eye_r": 4.1,
+    "eye_w": 0.95
+  },
+  "ear": {
+    "style": "pointed_cat",
+    "scale": 0.94,
+    "spread": 1.06,
+    "tilt_out": 0.0,
+    "tip_roundness": 0.30,
+    "thickness": 1.05,
+    "ear_tufts": true,
+    "inner_color": [232, 198, 198],
+    "tip_color": [106, 84, 72]
+  },
+  "muzzle": {
+    "style": "cat_short",
+    "length": 1.0,
+    "brow_prominence": 0.0,
+    "cheek_fullness": 1.24,
+    "flew_lip": false,
+    "color": [248, 242, 234],
+    "bridge_color": null,
+    "nose_color": [224, 148, 158],
+    "nose_scale": 0.95,
+    "whiskers": true
+  },
+  "tail": {
+    "style": "plume_long",
+    "tip_color": [104, 82, 70]
+  },
+  "palette": {
+    "primary": [238, 228, 214],
+    "primary_light": [251, 247, 241],
+    "primary_dark": [210, 196, 178],
+    "secondary": [252, 249, 244],
+    "accent": [108, 86, 74],
+    "sticker": [250, 249, 247],
+    "ink": [58, 48, 46],
+    "mouth": [174, 62, 76]
+  },
+  "pattern": {
+    "kind": "colorpoint",
+    "sock_height_front": 0.36,
+    "sock_height_back": 0.38,
+    "chest_ruff": true,
+    "belly_light": true,
+    "face_mask": "colorpoint_mask",
+    "spots": []
+  },
+  "face": {
+    "eye_left": [62, 128, 206],
+    "eye_right": [62, 128, 206],
+    "eye_iris_glow": [132, 198, 246],
+    "cat_slit_pupil": true,
+    "eyebrows": "none",
+    "brow_color": [248, 242, 234],
+    "eyelashes": true,
+    "cheek_blush": [244, 178, 188]
+  },
+  "accessory": {
+    "kind": "bow_tie",
+    "color": [162, 134, 206],
+    "bell_color": null
+  }
+}

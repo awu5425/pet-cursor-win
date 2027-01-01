@@ -2,24 +2,30 @@
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-原生 Windows 雪纳瑞桌面宠物鼠标（Rust + Win32 双分层透明穿透窗口），仅依赖 `tiny-skia` 与 `windows-sys` 两个 crate。内置 **椒盐灰雪纳瑞** 3D 贴纸形象、**11 条内嵌音效**、**洞洞球 / 网球** 玩具，以及 **抛物线玩球模式、半空咬球、按距离计算的动态体力喘气冷却、桌面图标互动、托盘四语切换（中/英/日/韩）与一键检查更新**。
+原生 Windows 雪纳瑞桌面宠物鼠标（Rust + Win32 三分层透明穿透窗口），仅依赖 `tiny-skia`、`windows-sys`、`serde`、`serde_json`。内置 **椒盐灰雪纳瑞** 3D 贴纸形象、**14 条音效（11 条内嵌 + 3 条程序化拔河音效）**、**空心拔河小蛇** 与 **洞洞球 / 网球** 多选玩具，以及 **悬空跳咬/站立拔河/趴地锚定/甩头/抡飞追回**、**抛物线玩球模式与半空咬球**、**桌面图标互动**、**托盘四语切换与本地偏好记忆**。
 
 > **致谢与原版官网引流**：本项目创意与基础架构受原版网页 **Cat Cursor** 启发。为尊重原作者创作，本公开版仅保留原创**雪纳瑞**形象（已移除黑猫/橘猫预设及猫叫音频）。想体验原版超可爱的黑猫 / 橘猫鼠标，请直接访问原作者 **Bitan Paul** 的官方网站 👉 **[cat-cursor-xi.vercel.app](https://cat-cursor-xi.vercel.app/)**（X: [@bitan_builds](https://x.com/bitan_builds)）。
 
-> **说明**：本公开版（`v0.3.3`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
+> **说明**：本公开版（`v0.4.0`）已完全聚焦于雪纳瑞形象，移除了黑猫 / 橘猫形象预设与猫叫音频文件，仅保留原创雪纳瑞角色与专属玩法。
 
 ## 实机动作预览
+
+### 🆕 `v0.4.0` 空心拔河小蛇玩具演示（2×2 实机物理）
+
+![Pet Cursor 空心拔河小蛇 4 玩法演示](docs/assets/pet_cursor_snake_tug.gif)
+
+### 8 动作总览（2 倍大图版）
 
 ![Pet Cursor 雪纳瑞 8 动作演示（2 倍大图版）](docs/assets/pet_cursor_2x4.gif)
 
 ## 下载与安装（Windows）
 
-前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.3.3`：
+前往 [Releases 页面](https://github.com/awu5425/pet-cursor-win/releases) 下载 `v0.4.0`：
 
-- **安装版（推荐）**：`PetCursor-Setup-v0.3.3.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程（含旧版 `cat-cursor.exe`）并安全还原系统光标。
-- **便携版**：`PetCursor-Portable-v0.3.3-win64.zip` — 解压即用，含 `pet-cursor.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 与一键启动 / 恢复 `.bat` 脚本。
-- **多语言切换（中 / 英 / 日 / 韩）**：首次启动自动检测 Windows 系统语言，也可随时通过托盘右键「**语言 / Language**」子菜单实时切换并持久化保存至 `%APPDATA%\PetCursor\lang.txt`（亦支持命令行参数 `--lang zh|en|ja|ko`）。
-- **托盘一键检查更新**：右键系统托盘图标 → 「检查更新 (Update · v0.3.3)」，后台自动检测最新 Release 并可一键下载启动安装程序。
+- **安装版（推荐）**：`PetCursor-Setup-v0.4.0.exe` — 免管理员权限按用户安装（Zero-UAC），内置开始菜单快捷方式（雪纳瑞 / 恢复原始鼠标 / 卸载）、可选桌面快捷方式与开机自启；升级与卸载前会自动结束进程（含旧版 `cat-cursor.exe`）并安全还原系统光标。
+- **便携版**：`PetCursor-Portable-v0.4.0-win64.zip` — 解压即用，含 `pet-cursor.exe`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 与一键启动 / 恢复 `.bat` 脚本。
+- **多语言切换与偏好记忆**：首次启动自动检测 Windows 系统语言；托盘中可实时切换 **语言 / 画风 / 尺寸 / 音效 / 指针模式** 并自动持久化保存至 `%APPDATA%\PetCursor\`（`lang.txt`、`style.txt`、`scale.txt`、`sound.txt`、`cursor.txt`）。亦支持 `--lang zh|en|ja|ko` 与 `--style soft|line`。
+- **托盘一键检查更新**：右键系统托盘图标 → 「检查更新 (Update · v0.4.0)」，后台自动检测最新 Release 并可一键下载启动安装程序。
 - **本地打包安装包**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后执行 `iscc installer\pet-cursor.iss`（输出至 `dist\`）。
 
 ## 致谢原作者（Credits & Acknowledgments）
@@ -29,7 +35,11 @@
 
 ## 雪纳瑞外观与专属玩法
 
-### 外观设计与 `v0.3.3` 精修亮点
+### 外观设计与 `v0.4.0` 精修亮点
+- **空心拔河小蛇玩具（`v0.4.0`）**：全新黄紫 50/50 挺括空心四节菱形褶皱布料漏食蛇（无填充、立体折面与内壁漏食黑孔、红色分叉舌头与尾部黄织带拉环），兼容 **柔光立体 / 清晰勾边** 双画风；配套 3 条程序化拔河音效（叼咬、低吼、布料甩响，共 14 条音效）。
+- **多玩具子菜单与一键收纳（`v0.4.0`）**：托盘「玩具 / Toys」子菜单支持同时多选显示 **洞洞球** 与 **拔河小蛇**，并附带 **一键收纳全部玩具**。
+- **输入钩子隔离与桌面扫描异步化（`v0.4.0`）**：移除全局 `WH_KEYBOARD_LL` 键盘钩子（音量键改为无侵入 `GetAsyncKeyState` 边沿轮询），`WH_MOUSE_LL` 隔离至独立消息泵线程，彻底消除对中文输入法/文本编辑器的光标干扰；桌面图标 MSAA 扫描迁入后台 STA 线程，主线程零卡顿。
+- **全项偏好记忆（`v0.4.0`）**：自动保存并加载 `lang.txt`、`style.txt`、`scale.txt`（小/中/大）、`sound.txt`（开关）与 `cursor.txt`（灰点/保留原始系统鼠标）。
 - **双画风实时切换（`v0.3.3`）**：托盘右键新增「**画风：柔光晕染（立体）**」与「**画风：清晰勾边（手绘）**」两种渲染风格，支持实时切换与托盘图标同步刷新，自动保存至 `%APPDATA%\PetCursor\style.txt`（亦支持 `--style soft|line` 启动参数）。
 - **多屏自适应防出界与贴边自动落座（`v0.3.2`）**：新增按显示器探测的视口边界钳制，鼠标移至四边或四角时雪纳瑞始终留在视界内不穿帮；右边缘自动镜像至指针左侧，贴紧上下边/角落直接落座不反复折腾，多屏接缝自动放行不卡边。
 - **免限流更新检查（`v0.3.2`）**：托盘更新优先走 GitHub 网页 `HEAD /releases/latest` 302 重定向解析最新 tag，彻底避开共享代理 / VPN IP 的 REST API 匿名 60 次/小时限流（`HTTP 403`），并保留 API 兜底。
@@ -40,8 +50,16 @@
 - **雪纳瑞专属紧凑防交叉步态**：采用 `DOG_WALK_STRIDE = 26.0` 与步幅限幅，斜向下、斜向上慢走时前后腿清晰分离、绝不交叉对调。
 - **桌面图标外沿精准搭爪**：校准 `IconPawStretch` 停靠间距（`30.0 * sc`），双前爪恰好搭在图标外沿。
 - **专属玩具**：**珊瑚橙紫孔洞洞球（Holey Ball）**（默认）与 **网球（Tennis Ball）**。
-- **托盘一键检查更新**：右下角托盘右键新增「检查更新 (Update · v0.3.3)」，零新增依赖，自动检测 GitHub Releases 最新版并可一键下载安装。
-- **2 倍大图演示 GIF**：README 预览图升级为 2× 放大比例的 8 动作循环动图（`--promo-2x4` 生成）。
+- **托盘一键检查更新**：右下角托盘右键新增「检查更新 (Update · v0.4.0)」，零新增依赖，自动检测 GitHub Releases 最新版并可一键下载安装。
+- **2 倍大图演示 GIF**：README 预览图升级为 2× 放大比例的 8 动作循环动图（`--promo-2x4` 生成）与 2×2 空心拔河小蛇动图（`--promo-snake-2x2` 生成）。
+
+### 空心拔河小蛇玩法（Tug Snake · `v0.4.0`）
+在托盘「**玩具 / Toys**」菜单勾选「**拔河小蛇**」后，用左键抓住黄织带拉环即可与 Pepper 玩拔河与抛接：
+
+- **悬空逗狗 · 跳咬挂住（`TugWatch` / `TugLeap` / `Hang`）**：拎起小蛇悬空晃动，Pepper 会真实奔跑追到蛇头下方（零瞬移），抬眼紧盯后纵身跃起咬住蛇头。
+- **站立拉锯 · 趴地锚定（`TugStand` / `TugSploot`）**：咬住后可与她拉锯拔河，会随机交替「撑地站立拔河」与标志性的「四肢伸直趴地锚定」（肚子稳稳扒地不乱滑），期间低吼喘气；悬空拎在头顶时深度与死区防抖稳定不闪烁。
+- **松手狂甩 · 胜利甩头（`TugShake`）**：拔河途中松开鼠标，Pepper 会得意地高频甩头抖动空心布蛇，随后自然吐落并短暂停顿，再平滑跑回鼠标旁。
+- **抡飞小蛇 · 追回叼还（`FetchChase` / `FetchCatch` / `FetchReturn`）**：未咬住时快速甩飞小蛇，它会按抛物线弧度飞出并静摩擦落定（静止 0 漂移）；Pepper 会冲过去咬起、纵向跑回时**自然侧挂随步摆动**（不成僵直竖棍），送到鼠标旁放下。
 
 ### 玩球模式（Play Ball Mode）
 在托盘菜单开启「玩球模式」（或按 `Ctrl + Alt + B`）后，鼠标不再牵着小狗跑，而是变为你的抛球之手——左键按住洞洞球顺着滑动轨迹拖拽并甩出，松手按真实抛物线（重力 + 空气阻力 + 地面弹跳 + 边界反弹）飞出：
@@ -94,6 +112,10 @@ cargo build --release
 # 导出雪纳瑞分镜与玩具预览图（GUI 子系统，建议用 Start-Process -Wait 等待结束）
 Start-Process -FilePath .\target\release\pet-cursor.exe -ArgumentList '--snapshot','.\snapshot_preview' -Wait
 
+# 导出空心拔河小蛇预览图与 2x2 宣传动图帧
+Start-Process -FilePath .\target\release\pet-cursor.exe -ArgumentList '--preview-snake','.\snake_preview.png' -Wait
+Start-Process -FilePath .\target\release\pet-cursor.exe -ArgumentList '--promo-snake-2x2','.\promo_snake_2x2' -Wait
+
 # 紧急恢复系统原始鼠标指针（或双击 恢复原始鼠标.bat）
 .\target\release\pet-cursor.exe --restore
 ```
@@ -104,22 +126,23 @@ Start-Process -FilePath .\target\release\pet-cursor.exe -ArgumentList '--snapsho
 assets/sfx/          # 11 条 22.05kHz mono PCM16 WAV 音效（编译期内嵌）
 installer/           # Inno Setup 6 安装包脚本 (pet-cursor.iss)
 src/
-  main.rs            # CLI (--restore / --snapshot / --qa-angles / --qa-video-frames / --promo-2x4 / --test-sound)
+  main.rs            # CLI (--restore / --snapshot / --preview-snake / --promo-snake-2x2 / --promo-2x4 / --test-sound)
   pet.rs             # 雪纳瑞配置数据模型
-  pose.rs            # 3D 骨骼姿态、Fritsch-Carlson 插值、动作采样与紧凑防交叉步态
-  renderer.rs        # 2D 凸包胶囊 SDF + Marching Squares + 逐像素 3D Z-buffer 毛层 + 柔光着色 + 叼球分层渲染
-  controller.rs      # 地面追随、画圈/摇晃识别、玩球追逐/半空接球、按距离体力与喘气冷却、随机闲暇生态
+  pose.rs            # 3D 骨骼姿态、Fritsch-Carlson 插值、动作采样、拔河姿态与紧凑防交叉步态
+  renderer.rs        # 2D 凸包胶囊 SDF + Marching Squares + 逐像素 3D Z-buffer 毛层 + 柔光/勾边双风格渲染
+  controller.rs      # 地面追随、画圈/摇晃识别、玩球/拔河小蛇状态机、按距离体力冷却、随机闲暇生态
+  snake.rs           # 7 节点 2.5D 空心拔河小蛇 Verlet 物理（休眠零漂移、抛飞、侧挂叼回）与折面渲染
   yarn.rs            # 3D 滚动玩具、抛物线物理、落点预测与叼球渲染
-  audio.rs           # WinMM 三缓冲实时混音器（变调、节流、循环淡入淡出）
+  audio.rs           # WinMM 三缓冲实时混音器（11 内嵌 + 3 程序化拔河音效）
   win32/
-    app.rs           # 双分层窗口、托盘菜单、全局热键与无 Capture 全局钩子拖拽抛球
+    app.rs           # 三分层窗口、托盘多玩具子菜单、全局热键与无 Capture 拖拽/抛飞
     cursor.rs        # 灰色小圆点光标 (straight alpha) 与 SPI_SETCURSORS 还原
-    desktop.rs       # 零注入 MSAA 桌面图标扫描与 Z 序遮挡过滤
-    hook.rs          # 非阻塞 WH_MOUSE_LL 鼠标钩子（含 Left Up）+ WH_KEYBOARD_LL 音量键钩子
-    i18n.rs          # 四语国际化（简体中文 / English / 日本語 / 한국어）与系统语言自动检测
+    desktop.rs       # 后台 STA 线程零注入 MSAA 桌面图标扫描与 Z 序遮挡过滤
+    hook.rs          # 独立消息泵线程 WH_MOUSE_LL 鼠标钩子（已移除 WH_KEYBOARD_LL）
+    i18n.rs          # 四语国际化与本地偏好持久化（lang/style/scale/sound/cursor）
     update.rs        # 后台异步检查 GitHub Release 最新版并一键下载启动安装程序
 docs/ARCHITECTURE.md # 架构说明、渲染管线与玩法设计要点
-docs/assets/         # README 演示动图（pet_cursor_2x4.gif，不编入可执行文件）
+docs/assets/         # README 演示动图（pet_cursor_2x4.gif / pet_cursor_snake_tug.gif）
 ```
 
 ## 已知边界

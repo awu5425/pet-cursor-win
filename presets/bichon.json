@@ -1,0 +1,102 @@
+{
+  "id": "bichon",
+  "name": "比熊（棉花糖）",
+  "species": "dog",
+  "word": "WOOF",
+  "toy": "holey_ball",
+  "default_style": "lineart",
+  "rig": {
+    "head_scale": 1.0,
+    "head_pull": 0.85,
+    "skull": [19.4, 17.6, 16.4],
+    "thigh": 10.6,
+    "shin": 10.2,
+    "upper": 9.8,
+    "fore": 9.8,
+    "body_drop": 1.2,
+    "body_pelvis": [13.0, 15.6],
+    "body_mid": [12.6, 15.2],
+    "body_chest": [14.0, 15.6],
+    "body_neck": [10.6, 12.2],
+    "leg_front": [9.0, 9.8],
+    "leg_back": [[9.8, 11.8], [9.4, 10.8]],
+    "paw": 8.0,
+    "foot": [5.6, 8.6, 7.2],
+    "tail_n": 4,
+    "tail_len": 10.0,
+    "tail_r0": 4.2,
+    "tail_r1": 4.0,
+    "tail_pom_r": 8.0,
+    "outline": 3.1,
+    "ear_melt": 2.6,
+    "eye_az": 0.50,
+    "eye_el": 0.22,
+    "eye_r": 3.9,
+    "eye_w": 0.95
+  },
+  "ear": {
+    "style": "floppy_long",
+    "scale": 0.94,
+    "spread": 1.04,
+    "tilt_out": 0.0,
+    "tip_roundness": 0.90,
+    "thickness": 1.10,
+    "ear_tufts": false,
+    "inner_color": null,
+    "tip_color": [236, 230, 220]
+  },
+  "muzzle": {
+    "style": "dog_fluffy_round",
+    "length": 0.82,
+    "brow_prominence": 0.45,
+    "snout_width": 0.96,
+    "snout_height": 0.92,
+    "cheek_fullness": 1.25,
+    "jaw_depth": 1.0,
+    "flew_lip": true,
+    "nose_fold": false,
+    "color": [252, 250, 246],
+    "bridge_color": null,
+    "nose_color": [22, 18, 18],
+    "nose_scale": 1.0,
+    "whiskers": false
+  },
+  "tail": {
+    "style": "pom",
+    "tip_color": [248, 245, 240]
+  },
+  "palette": {
+    "primary": [244, 240, 234],
+    "primary_light": [253, 252, 249],
+    "primary_dark": [216, 210, 202],
+    "secondary": [253, 252, 250],
+    "accent": null,
+    "sticker": [255, 255, 255],
+    "ink": [62, 58, 60],
+    "mouth": [178, 68, 82]
+  },
+  "pattern": {
+    "kind": "solid",
+    "sock_height_front": 0.0,
+    "sock_height_back": 0.0,
+    "chest_ruff": false,
+    "belly_light": true,
+    "face_mask": "none",
+    "spots": []
+  },
+  "face": {
+    "eye_left": [26, 20, 18],
+    "eye_right": [26, 20, 18],
+    "eye_iris_glow": [92, 62, 42],
+    "cat_slit_pupil": false,
+    "eyebrows": "none",
+    "brow_color": [252, 250, 246],
+    "eyelashes": true,
+    "cheek_blush": [246, 178, 184]
+  },
+  "accessory": {
+    "kind": "bow_tie",
+    "color": [108, 172, 224],
+    "bell_color": null
+  }
+}
